@@ -5,14 +5,14 @@ import path from "node:path";
 import { NextResponse } from "next/server";
 
 import { env } from "~/env";
-import { auth } from "~/server/auth";
+import { getCurrentUser } from "~/server/auth";
 
 const MAX_SIZE = 20 * 1024 * 1024; // 20 MB
 
 /** Stores an uploaded file on disk and returns its serving URL. */
 export async function POST(request: Request) {
-  const session = await auth();
-  if (!session?.user) {
+  const user = await getCurrentUser();
+  if (!user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 

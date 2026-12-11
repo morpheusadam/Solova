@@ -2,6 +2,7 @@
 
 import { AlignLeft, CheckSquare, Clock, MessageSquare, Paperclip } from "lucide-react";
 
+import { AvatarStack } from "~/components/ui/avatar";
 import { cn } from "~/lib/utils";
 import { coverBackground, isImageCover } from "~/lib/wallpapers";
 import { type RouterOutputs } from "~/trpc/react";
@@ -68,7 +69,8 @@ export function CardItem({
           card.checklistTotal > 0 ||
           card.commentCount > 0 ||
           card.attachmentCount > 0 ||
-          card.hasDescription) && (
+          card.hasDescription ||
+          card.assignees.length > 0) && (
           <div className="flex flex-wrap items-center gap-2 text-sm text-ink-subtle">
             {card.dueDate ? (
               <span
@@ -112,6 +114,11 @@ export function CardItem({
                 {card.attachmentCount}
               </span>
             ) : null}
+            <AvatarStack
+              people={card.assignees}
+              ring="ring-surface-raised"
+              className="ms-auto"
+            />
           </div>
         )}
       </div>

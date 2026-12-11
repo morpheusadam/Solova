@@ -21,6 +21,7 @@ const DEFAULT_CHART: AccountSeed[] = [
       { code: "1100", name: "Cash", type: "ASSET", normalBalance: "DEBIT" },
       { code: "1110", name: "Bank", type: "ASSET", normalBalance: "DEBIT" },
       { code: "1200", name: "Accounts Receivable", type: "ASSET", normalBalance: "DEBIT" },
+      { code: "1300", name: "VAT Receivable (KDV)", type: "ASSET", normalBalance: "DEBIT" },
     ],
   },
   {
@@ -30,7 +31,7 @@ const DEFAULT_CHART: AccountSeed[] = [
     normalBalance: "CREDIT",
     children: [
       { code: "2100", name: "Accounts Payable", type: "LIABILITY", normalBalance: "CREDIT" },
-      { code: "2200", name: "Taxes Payable", type: "LIABILITY", normalBalance: "CREDIT" },
+      { code: "2200", name: "Taxes Payable (KDV)", type: "LIABILITY", normalBalance: "CREDIT" },
     ],
   },
   {
@@ -61,6 +62,7 @@ const DEFAULT_CHART: AccountSeed[] = [
       { code: "5100", name: "Software", type: "EXPENSE", normalBalance: "DEBIT" },
       { code: "5200", name: "Hosting", type: "EXPENSE", normalBalance: "DEBIT" },
       { code: "5300", name: "Fees", type: "EXPENSE", normalBalance: "DEBIT" },
+      { code: "5500", name: "Partner Revenue Shares", type: "EXPENSE", normalBalance: "DEBIT" },
       { code: "5900", name: "Miscellaneous", type: "EXPENSE", normalBalance: "DEBIT" },
     ],
   },

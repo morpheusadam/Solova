@@ -12,7 +12,7 @@ import { rebalancedPositions } from "~/lib/position";
  */
 export async function moveCard(
   tx: Tx,
-  input: { cardId: string; toListId: string; position: number },
+  input: { cardId: string; toListId: string; position: number; actorId?: string | null },
 ) {
   const card = await tx.card.findUnique({ where: { id: input.cardId } });
   if (!card) throw new TRPCError({ code: "NOT_FOUND", message: "Card not found." });
@@ -33,6 +33,7 @@ export async function moveCard(
     await logCardActivity(tx, {
       cardId: card.id,
       boardId: toList.boardId,
+      actorId: input.actorId,
       action: "MOVED",
       meta: { fromListId: card.listId, toListId: toList.id, toListName: toList.name },
     });

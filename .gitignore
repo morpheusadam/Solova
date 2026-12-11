@@ -28,3 +28,4 @@ tsconfig.tsbuildinfo
 
 # tests
 coverage/
+.taste-skill/

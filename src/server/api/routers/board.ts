@@ -54,6 +54,10 @@ export const boardRouter = createTRPCRouter({
               orderBy: { position: "asc" },
               include: {
                 labels: { include: { label: true } },
+                assignees: {
+                  orderBy: { createdAt: "asc" },
+                  select: { user: { select: { id: true, displayName: true } } },
+                },
                 _count: { select: { comments: true, attachments: true } },
                 checklists: {
                   select: { items: { select: { isChecked: true } } },
@@ -84,6 +88,7 @@ export const boardRouter = createTRPCRouter({
             isCompleted: card.isCompleted,
             hasDescription: Boolean(card.description),
             labels: card.labels.map((cl) => cl.label),
+            assignees: card.assignees.map((a) => a.user),
             commentCount: card._count.comments,
             attachmentCount: card._count.attachments,
             checklistTotal: checklistItems.length,

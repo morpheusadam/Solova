@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 
 import { type BoardData } from "~/components/board/card-item";
+import { AvatarStack } from "~/components/ui/avatar";
 import { Badge } from "~/components/ui/badge";
 
 /** Spreadsheet-style view of every card on the board (spec §5 Table view). */
@@ -37,6 +38,9 @@ export function BoardTable({
               List
             </th>
             <th scope="col" className="px-4 py-2.5 text-start font-medium">
+              People
+            </th>
+            <th scope="col" className="px-4 py-2.5 text-start font-medium">
               Labels
             </th>
             <th scope="col" className="px-4 py-2.5 text-start font-medium">
@@ -56,6 +60,13 @@ export function BoardTable({
             >
               <td className="px-4 py-2.5 font-medium text-ink">{card.title}</td>
               <td className="px-4 py-2.5 text-ink-secondary">{listName}</td>
+              <td className="px-4 py-2.5">
+                {card.assignees.length ? (
+                  <AvatarStack people={card.assignees} />
+                ) : (
+                  <span className="text-ink-subtle">—</span>
+                )}
+              </td>
               <td className="px-4 py-2.5">
                 <span className="flex flex-wrap gap-1">
                   {card.labels.map((label) => (

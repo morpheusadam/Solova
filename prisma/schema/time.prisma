@@ -8,6 +8,9 @@ model TimeEntry {
   project         Project?  @relation(fields: [projectId], references: [id], onDelete: SetNull)
   companyId       String    @map("company_id") @db.Uuid
   company         Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  /// Who logged the time. Each person has their own running timer.
+  userId          String?   @map("user_id") @db.Uuid
+  user            User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
   description     String?
   startedAt       DateTime  @map("started_at") @db.Timestamptz(6)
   endedAt         DateTime? @map("ended_at") @db.Timestamptz(6)
@@ -21,5 +24,6 @@ model TimeEntry {
   @@index([projectId])
   @@index([cardId])
   @@index([startedAt])
+  @@index([userId])
   @@map("time_entries")
 }

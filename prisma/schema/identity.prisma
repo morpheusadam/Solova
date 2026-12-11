@@ -1,15 +1,58 @@
-// ── Module: identity ── single-user auth (modeled for future multi-user) + app settings.
+// ── Module: identity ── team accounts (admins and members), the workspace
+// audit log, and app settings.
+
+enum UserRole {
+  ADMIN
+  MEMBER
+
+  @@map("user_role")
+}
 
 model User {
-  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  email        String   @unique
-  passwordHash String   @map("password_hash")
-  displayName  String   @map("display_name")
-  avatarUrl    String?  @map("avatar_url")
-  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email         String    @unique
+  passwordHash  String    @map("password_hash")
+  displayName   String    @map("display_name")
+  avatarUrl     String?   @map("avatar_url")
+  role          UserRole  @default(MEMBER)
+  /// Set when an admin removes someone's access. The row stays so their name
+  /// remains on everything they did.
+  deactivatedAt DateTime? @map("deactivated_at") @db.Timestamptz(6)
+  lastLoginAt   DateTime? @map("last_login_at") @db.Timestamptz(6)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  cardActivity     CardActivity[]
+  cardComments     CardComment[]
+  assignments      CardAssignee[] @relation("assignee")
+  assignmentsGiven CardAssignee[] @relation("assigner")
+  timeEntries      TimeEntry[]
+  auditEvents      AuditEvent[]
+  splitParty       SplitParty?
 
   @@map("users")
+}
+
+/// Workspace-wide record of who did what and when. One row per change made
+/// through the API (see the audit middleware in server/api/trpc.ts).
+model AuditEvent {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  actorId    String?  @map("actor_id") @db.Uuid
+  actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  /// The API action, e.g. "company.create" or "card.move".
+  action     String
+  entityType String?  @map("entity_type")
+  entityId   String?  @map("entity_id")
+  /// Name or title of the thing acted on, captured at the time.
+  summary    String?
+  /// Where the thing can be opened, when it still exists.
+  href       String?
+  meta       Json?
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([createdAt])
+  @@index([actorId, createdAt])
+  @@map("audit_events")
 }
 
 enum Theme {
@@ -22,24 +65,48 @@ enum Theme {
 
 /// Singleton row (id = 1) holding app-wide preferences.
 model Settings {
-  id              Int      @id @default(1)
-  baseCurrency    String   @default("USD") @map("base_currency") @db.Char(3)
-  locale          String   @default("en-US")
-  timezone        String   @default("Asia/Tehran")
-  dateFormat      String   @default("yyyy-MM-dd") @map("date_format")
-  freelancerName  String   @default("") @map("freelancer_name")
-  freelancerEmail String   @default("") @map("freelancer_email")
-  invoicePrefix   String   @default("INV-") @map("invoice_prefix")
-  nextInvoiceSeq  Int      @default(1) @map("next_invoice_seq")
-  labelPalette    Json     @default("[\"#61BD4F\",\"#F2D600\",\"#FF9F1A\",\"#EB5A46\",\"#C377E0\",\"#0079BF\",\"#00C2E0\",\"#51E898\",\"#FF78CB\",\"#344563\"]") @map("label_palette")
-  theme           Theme    @default(DARK)
+  id              Int     @id @default(1)
+  baseCurrency    String  @default("USD") @map("base_currency") @db.Char(3)
+  locale          String  @default("en-US")
+  timezone        String  @default("Asia/Tehran")
+  dateFormat      String  @default("yyyy-MM-dd") @map("date_format")
+  freelancerName  String  @default("") @map("freelancer_name")
+  freelancerEmail String  @default("") @map("freelancer_email")
+  invoicePrefix   String  @default("INV-") @map("invoice_prefix")
+  nextInvoiceSeq  Int     @default(1) @map("next_invoice_seq")
+  labelPalette    Json    @default("[\"#61BD4F\",\"#F2D600\",\"#FF9F1A\",\"#EB5A46\",\"#C377E0\",\"#0079BF\",\"#00C2E0\",\"#51E898\",\"#FF78CB\",\"#344563\"]") @map("label_palette")
+  theme           Theme   @default(DARK)
   /// App-wide background: null = default token gradient; else a wallpaper key
   /// like "wp-aurora" or "gradient:ocean" (see components/wallpapers).
-  appBackground   String?  @map("app_background")
+  appBackground   String? @map("app_background")
   /// Uploaded app logo URL (shown in sidebar/topbar/login); null = default mark.
-  appLogoUrl      String?  @map("app_logo_url")
-  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  appLogoUrl      String? @map("app_logo_url")
+
+  // ── Business profile printed on quotations, invoices and contracts ──
+  /// Logo printed on documents (uploaded); null = company name as text.
+  docLogoUrl            String?     @map("doc_logo_url")
+  bizLegalName          String?     @map("biz_legal_name")
+  bizAddress            String?     @map("biz_address")
+  bizPhone              String?     @map("biz_phone")
+  bizWebsite            String?     @map("biz_website")
+  bizTaxOffice          String?     @map("biz_tax_office")
+  bizTaxId              String?     @map("biz_tax_id")
+  /// Bank / IBAN details printed on invoices.
+  bizBankDetails        String?     @map("biz_bank_details")
+  docAccentColor        String      @default("#1E5EFF") @map("doc_accent_color")
+  docDefaultLanguage    DocLanguage @default(EN) @map("doc_default_language")
+  /// KDV defaults for new documents and lines.
+  taxEnabledByDefault   Boolean     @default(true) @map("tax_enabled_by_default")
+  defaultTaxRatePct     Decimal     @default(20) @map("default_tax_rate_pct") @db.Decimal(5, 2)
+  /// Numbering patterns: {YYYY} {YY} {MM} {DD} and {SEQ:n} (n-digit counter,
+  /// restarting whenever the text around it changes, e.g. every month).
+  quotationNumberFormat String      @default("Q-{YY}{MM}-{SEQ:2}") @map("quotation_number_format")
+  invoiceNumberFormat   String      @default("INV-{SEQ:4}") @map("invoice_number_format")
+  contractNumberFormat  String      @default("C-{YY}{MM}-{SEQ:2}") @map("contract_number_format")
+  quotationValidityDays Int         @default(30) @map("quotation_validity_days")
+  invoiceDueDays        Int         @default(14) @map("invoice_due_days")
+  createdAt             DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@map("settings")
 }

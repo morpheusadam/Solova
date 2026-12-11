@@ -189,6 +189,9 @@ export function CompanyFormDialog({
           <Field id="taxId" label="Tax ID" error={errors.taxId?.message}>
             <Input id="taxId" {...form.register("taxId")} />
           </Field>
+          <Field id="taxOffice" label="Tax office" error={errors.taxOffice?.message}>
+            <Input id="taxOffice" {...form.register("taxOffice")} />
+          </Field>
           <Field id="city" label="City" error={errors.city?.message}>
             <Input id="city" {...form.register("city")} />
           </Field>
@@ -243,7 +246,7 @@ export function CompanyFormDialog({
                     <button
                       type="button"
                       id="companyContacts"
-                      className="flex h-9 w-full cursor-pointer items-center justify-between gap-2 rounded-sm border border-line-glass bg-surface-glass px-3 text-md text-ink backdrop-blur-[6px]"
+                      className="flex h-9 w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-line bg-surface-raised px-3 text-md text-ink"
                     >
                       <span className={selectedContactIds.length ? "text-ink" : "text-ink-subtle"}>
                         {selectedContactIds.length

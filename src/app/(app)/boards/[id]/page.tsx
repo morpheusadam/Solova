@@ -6,9 +6,12 @@ export const metadata: Metadata = { title: "Board" };
 
 export default async function BoardPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ card?: string | string[] }>;
 }) {
   const { id } = await params;
-  return <BoardScreen boardId={id} />;
+  const { card } = await searchParams;
+  return <BoardScreen boardId={id} initialCardId={typeof card === "string" ? card : undefined} />;
 }

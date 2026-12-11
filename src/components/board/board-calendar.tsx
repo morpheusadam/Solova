@@ -99,7 +99,7 @@ export function BoardCalendar({
                   className={cn(
                     "mb-1 text-end text-xs",
                     isToday(day)
-                      ? "ms-auto flex size-5 items-center justify-center rounded-full bg-primary text-ink-onbrand"
+                      ? "ms-auto flex size-5 items-center justify-center rounded-full bg-primary text-ink-onprimary"
                       : "text-ink-subtle",
                   )}
                 >

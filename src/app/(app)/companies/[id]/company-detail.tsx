@@ -219,7 +219,10 @@ export function CompanyDetail({ companyId }: { companyId: string }) {
               {contracts.map((contract) => (
                 <li key={contract.id} className="glass-card p-4">
                   <div className="flex items-start justify-between gap-2">
-                    <p className="font-semibold text-ink">{contract.title}</p>
+                    <Link href={`/accounting/contracts/${contract.id}`} className="font-semibold text-ink hover:underline">
+                      {contract.number ? <span className="me-1.5 text-ink-subtle">{contract.number}</span> : null}
+                      {contract.title}
+                    </Link>
                     <Badge
                       variant={
                         contract.status === "ACTIVE"
@@ -269,7 +272,10 @@ export function CompanyDetail({ companyId }: { companyId: string }) {
                       </dd>
                     </div>
                   </dl>
-                  <div className="mt-3 flex justify-end">
+                  <div className="mt-3 flex justify-end gap-1">
+                    <Button asChild variant="secondary" size="sm">
+                      <Link href={`/accounting/contracts/${contract.id}`}>Document</Link>
+                    </Button>
                     <Button
                       variant="ghost"
                       size="sm"
@@ -390,7 +396,9 @@ export function CompanyDetail({ companyId }: { companyId: string }) {
                   {finance.invoices.map((invoice) => (
                     <li key={invoice.id} className="flex items-center justify-between gap-2 py-2.5">
                       <div>
-                        <p className="font-medium text-ink">{invoice.invoiceNumber}</p>
+                        <Link href={`/accounting/invoices/${invoice.id}`} className="font-medium text-ink hover:underline">
+                          {invoice.invoiceNumber}
+                        </Link>
                         <p className="text-sm text-ink-subtle">
                           {new Date(invoice.issueDate).toLocaleDateString()}
                         </p>

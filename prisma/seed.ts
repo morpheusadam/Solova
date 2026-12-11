@@ -32,7 +32,7 @@ function lcg(seed: number) {
 }
 
 async function main() {
-  const adminEmail = process.env.ADMIN_EMAIL ?? "morpheusadam95";
+  const adminEmail = process.env.ADMIN_EMAIL ?? "admin";
   const adminPassword = process.env.ADMIN_PASSWORD ?? "change-me-please";
 
   // ── identity ──────────────────────────────────────────────────────────────
@@ -42,7 +42,8 @@ async function main() {
     create: {
       email: adminEmail,
       passwordHash: await argon2.hash(adminPassword),
-      displayName: "Freelancer",
+      displayName: "MexCode Admin",
+      role: "ADMIN",
     },
   });
 
@@ -344,16 +345,18 @@ async function main() {
         taxMinor: 0,
         totalMinor: 250000,
         currencyCode: "USD",
-        lines: {
-          create: [
-            {
-              description: "Monthly retainer — May 2026",
-              quantity: 1,
-              unitPriceMinor: 250000,
-              amountMinor: 250000,
-            },
-          ],
-        },
+      },
+    });
+    const section = await tx.invoiceSection.create({ data: { invoiceId: invoice.id } });
+    await tx.invoiceLine.create({
+      data: {
+        invoiceId: invoice.id,
+        sectionId: section.id,
+        description: "Monthly retainer — May 2026",
+        quantity: 1,
+        unitPriceMinor: 250000,
+        amountMinor: 250000,
+        cycle: "MONTHLY",
       },
     });
     await tx.settings.update({ where: { id: 1 }, data: { nextInvoiceSeq: 2 } });

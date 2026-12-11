@@ -1,13 +1,6 @@
 "use client";
 
 import {
-  Building2,
-  Clock,
-  FolderKanban,
-  ListTodo,
-  Receipt,
-} from "lucide-react";
-import {
   Bar,
   BarChart,
   Cell,
@@ -20,14 +13,21 @@ import {
   YAxis,
 } from "recharts";
 
+import Link from "next/link";
+
+import { ActivityLine } from "~/components/activity/activity-line";
+import { CHART_TOOLTIP } from "~/lib/chart-theme";
 import { Heatmap } from "~/components/dashboard/heatmap";
 import { MoneyText, useMoney } from "~/components/shared/money";
 import { PageHeader } from "~/components/shared/page-header";
 import { Badge } from "~/components/ui/badge";
 import { Skeleton } from "~/components/ui/skeleton";
+import { formatDay } from "~/lib/time";
+import { cn } from "~/lib/utils";
 import { api } from "~/trpc/react";
 
-const DONUT_COLORS = ["#0079BF", "#61BD4F"];
+const DONUT_COLORS = ["var(--accent)", "var(--border-strong)"];
+
 
 const BILLING_SHORT: Record<string, string> = {
   MONTHLY_RETAINER: "retainer",
@@ -42,32 +42,125 @@ export function DashboardView() {
   const { data: stats } = api.dashboard.taskStats.useQuery({});
   const { data: income } = api.dashboard.income.useQuery();
   const { data: quick } = api.dashboard.quickStats.useQuery();
+  const { data: mine } = api.dashboard.myCards.useQuery();
+  const { data: recent } = api.activity.list.useQuery({ limit: 6 });
 
   return (
     <>
-      <PageHeader title="Dashboard" description="Your work and money at a glance." />
+      <PageHeader
+        title="Dashboard"
+        description="Your tasks, the team's latest changes, and the money, at a glance."
+      />
 
-      {/* quick tiles (spec §6.4) */}
-      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
+      {/* at a glance: one container split by 1px lines, label over figure */}
+      <section
+        aria-label="At a glance"
+        className="mb-4 grid grid-cols-2 gap-px overflow-hidden rounded-lg bg-line lg:grid-cols-5"
+      >
         {(
           [
-            [Building2, "Active companies", quick?.activeCompanies],
-            [FolderKanban, "Active projects", quick?.activeProjects],
-            [ListTodo, "Open tasks", quick?.openTasks],
-            [Receipt, "Unpaid invoices", quick?.unpaidInvoices],
-            [Clock, "Hours this month", income?.hoursThisMonth],
+            ["Active companies", quick?.activeCompanies],
+            ["Active projects", quick?.activeProjects],
+            ["Open tasks", quick?.openTasks],
+            ["Unpaid invoices", quick?.unpaidInvoices],
+            ["Hours this month", income?.hoursThisMonth],
           ] as const
-        ).map(([Icon, label, value]) => (
-          <div key={label} className="glass-card flex items-center gap-3 p-4">
-            <Icon aria-hidden className="size-5 shrink-0 text-icon-brand" />
-            <div>
-              <p className="text-2xl leading-tight font-semibold text-ink">
-                {value ?? "—"}
-              </p>
-              <p className="text-sm text-ink-subtle">{label}</p>
-            </div>
+        ).map(([label, value], i, all) => (
+          <div
+            key={label}
+            className={cn(
+              "bg-surface-glass px-5 py-4",
+              i === all.length - 1 && all.length % 2 === 1 && "col-span-2 lg:col-span-1",
+            )}
+          >
+            <p className="text-sm text-ink-subtle">{label}</p>
+            <p className="mt-1 text-2xl leading-tight font-semibold text-ink tabular-nums">
+              {value ?? "—"}
+            </p>
           </div>
         ))}
+      </section>
+
+      {/* the team: what's on your plate, and what changed lately */}
+      <div className="mb-4 grid gap-4 lg:grid-cols-2">
+        <section aria-labelledby="mine-heading" className="glass-card p-4">
+          <div className="mb-3 flex items-baseline justify-between gap-3">
+            <h2 id="mine-heading" className="font-semibold text-ink">
+              Assigned to you
+            </h2>
+            {mine && mine.total > mine.cards.length ? (
+              <span className="text-sm text-ink-subtle">
+                {mine.cards.length} of {mine.total} shown
+              </span>
+            ) : null}
+          </div>
+          {!mine ? (
+            <Skeleton className="h-40" />
+          ) : mine.cards.length === 0 ? (
+            <p className="py-6 text-md text-ink-subtle">
+              Nothing is assigned to you right now. When someone assigns you a card, it
+              shows up here.
+            </p>
+          ) : (
+            <ul className="-mx-2 flex flex-col">
+              {mine.cards.map((card) => {
+                const overdue = card.dueDate && new Date(card.dueDate) < new Date();
+                return (
+                  <li key={card.id}>
+                    <Link
+                      href={`/boards/${card.boardId}?card=${card.id}`}
+                      className="flex items-baseline gap-3 rounded-sm px-2 py-2 hover:bg-surface-hover"
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-md text-ink">{card.title}</span>
+                        <span className="block truncate text-sm text-ink-subtle">
+                          {card.board.name} · {card.list.name}
+                        </span>
+                      </span>
+                      {card.dueDate ? (
+                        <span
+                          className={cn(
+                            "shrink-0 text-sm tabular-nums",
+                            overdue ? "font-medium text-ink-danger" : "text-ink-secondary",
+                          )}
+                        >
+                          {overdue ? "Overdue · " : "Due "}
+                          {formatDay(card.dueDate)}
+                        </span>
+                      ) : null}
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+
+        <section aria-labelledby="recent-heading" className="glass-card p-4">
+          <div className="mb-3 flex items-baseline justify-between gap-3">
+            <h2 id="recent-heading" className="font-semibold text-ink">
+              Latest changes
+            </h2>
+            <Link href="/activity" className="text-sm text-ink-link hover:underline">
+              All activity
+            </Link>
+          </div>
+          {!recent ? (
+            <Skeleton className="h-40" />
+          ) : recent.items.length === 0 ? (
+            <p className="py-6 text-md text-ink-subtle">
+              Nothing yet. Every change anyone makes is listed here with their name.
+            </p>
+          ) : (
+            <ul className="flex flex-col gap-3">
+              {recent.items.map((event) => (
+                <li key={event.id}>
+                  <ActivityLine event={event} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       </div>
 
       {/* heatmap (spec §6.1) */}
@@ -101,7 +194,7 @@ export function DashboardView() {
                   <Cell fill={DONUT_COLORS[0]} />
                   <Cell fill={DONUT_COLORS[1]} />
                 </Pie>
-                <Tooltip />
+                <Tooltip {...CHART_TOOLTIP} />
                 <Legend />
               </PieChart>
             </ResponsiveContainer>
@@ -121,8 +214,8 @@ export function DashboardView() {
                   stroke="var(--fg-subtle)"
                   tick={{ fontSize: 11 }}
                 />
-                <Tooltip cursor={{ fill: "var(--surface-selected)" }} />
-                <Bar dataKey="count" fill="#0079BF" radius={[0, 4, 4, 0]} />
+                <Tooltip {...CHART_TOOLTIP} cursor={{ fill: "var(--surface-hover)" }} />
+                <Bar dataKey="count" fill="var(--accent)" radius={[0, 4, 4, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -144,7 +237,7 @@ export function DashboardView() {
                     stroke="var(--fg-subtle)"
                     tick={{ fontSize: 11 }}
                   />
-                  <Tooltip cursor={{ fill: "var(--surface-selected)" }} />
+                  <Tooltip {...CHART_TOOLTIP} cursor={{ fill: "var(--surface-hover)" }} />
                   <Bar dataKey="count" radius={[0, 4, 4, 0]}>
                     {stats.byLabel.map((entry, i) => (
                       <Cell key={i} fill={entry.color} />
@@ -215,10 +308,11 @@ export function DashboardView() {
                   width={72}
                 />
                 <Tooltip
+                  {...CHART_TOOLTIP}
                   formatter={(value) => money.format(Number(value))}
-                  cursor={{ fill: "var(--surface-selected)" }}
+                  cursor={{ fill: "var(--surface-hover)" }}
                 />
-                <Bar dataKey="totalMinor" name="Received" fill="#61BD4F" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="totalMinor" name="Received" fill="var(--accent)" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>

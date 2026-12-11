@@ -14,7 +14,7 @@ const badgeVariants = cva(
         danger: "bg-status-danger text-ink",
         info: "bg-status-info text-ink",
         discovery: "bg-status-discovery text-ink",
-        brand: "bg-primary text-ink-onbrand",
+        brand: "bg-primary text-ink-onprimary",
       },
     },
     defaultVariants: { variant: "neutral" },
