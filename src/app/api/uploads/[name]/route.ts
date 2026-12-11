@@ -5,7 +5,7 @@ import { Readable } from "node:stream";
 import { NextResponse } from "next/server";
 
 import { env } from "~/env";
-import { auth } from "~/server/auth";
+import { getCurrentUser } from "~/server/auth";
 
 const MIME: Record<string, string> = {
   ".png": "image/png",
@@ -23,8 +23,8 @@ export async function GET(
   _request: Request,
   { params }: { params: Promise<{ name: string }> },
 ) {
-  const session = await auth();
-  if (!session?.user) {
+  const user = await getCurrentUser();
+  if (!user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 

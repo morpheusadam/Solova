@@ -42,7 +42,8 @@ async function main() {
     create: {
       email: adminEmail,
       passwordHash: await argon2.hash(adminPassword),
-      displayName: "Freelancer",
+      displayName: "MexCode Admin",
+      role: "ADMIN",
     },
   });
 

@@ -3,7 +3,7 @@ import argon2 from "argon2";
 import { z } from "zod";
 
 import { changePasswordInput, settingsInput } from "~/schemas/settings";
-import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
+import { adminProcedure, createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 
 export const settingsRouter = createTRPCRouter({
   get: protectedProcedure.query(async ({ ctx }) => {
@@ -11,14 +11,15 @@ export const settingsRouter = createTRPCRouter({
     return settings ?? (await ctx.db.settings.create({ data: { id: 1 } }));
   }),
 
-  update: protectedProcedure
+  /** Workspace-wide, so admins only. */
+  update: adminProcedure
     .input(settingsInput.partial())
     .mutation(({ ctx, input }) =>
       ctx.db.settings.update({ where: { id: 1 }, data: input }),
     ),
 
-  /** Full JSON export of every module — the "Export all data" backup action. */
-  exportAll: protectedProcedure.mutation(async ({ ctx }) => {
+  /** Full JSON export of every module — the "Export all data" backup action. Admins only. */
+  exportAll: adminProcedure.mutation(async ({ ctx }) => {
     const [
       settings,
       companies,
@@ -47,6 +48,9 @@ export const settingsRouter = createTRPCRouter({
       automationRules,
       cardTemplates,
       boardTemplates,
+      users,
+      cardAssignees,
+      auditEvents,
     ] = await Promise.all([
       ctx.db.settings.findMany(),
       ctx.db.company.findMany(),
@@ -75,11 +79,25 @@ export const settingsRouter = createTRPCRouter({
       ctx.db.automationRule.findMany(),
       ctx.db.cardTemplate.findMany(),
       ctx.db.boardTemplate.findMany(),
+      // People without their password hashes.
+      ctx.db.user.findMany({
+        select: {
+          id: true,
+          email: true,
+          displayName: true,
+          role: true,
+          deactivatedAt: true,
+          lastLoginAt: true,
+          createdAt: true,
+        },
+      }),
+      ctx.db.cardAssignee.findMany(),
+      ctx.db.auditEvent.findMany({ orderBy: { createdAt: "asc" } }),
     ]);
 
     return {
       exportedAt: new Date().toISOString(),
-      version: 1,
+      version: 2,
       data: {
         settings,
         companies,
@@ -108,6 +126,9 @@ export const settingsRouter = createTRPCRouter({
         automationRules,
         cardTemplates,
         boardTemplates,
+        users,
+        cardAssignees,
+        auditEvents,
       },
     };
   }),
@@ -141,7 +162,7 @@ export const settingsRouter = createTRPCRouter({
     ctx.db.automationRule.findMany({ orderBy: { createdAt: "asc" } }),
   ),
 
-  toggleAutomationRule: protectedProcedure
+  toggleAutomationRule: adminProcedure
     .input(z.object({ id: z.string().uuid(), isEnabled: z.boolean() }))
     .mutation(({ ctx, input }) =>
       ctx.db.automationRule.update({

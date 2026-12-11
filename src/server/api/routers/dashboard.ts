@@ -166,6 +166,33 @@ export const dashboardRouter = createTRPCRouter({
     };
   }),
 
+  /** Open cards assigned to the signed-in person, soonest due first. */
+  myCards: protectedProcedure.query(async ({ ctx }) => {
+    const where = {
+      isCompleted: false,
+      archivedAt: null,
+      board: { archivedAt: null },
+      assignees: { some: { userId: ctx.user.id } },
+    };
+    const [total, cards] = await Promise.all([
+      ctx.db.card.count({ where }),
+      ctx.db.card.findMany({
+        where,
+        orderBy: [{ dueDate: { sort: "asc", nulls: "last" } }, { updatedAt: "desc" }],
+        take: 8,
+        select: {
+          id: true,
+          title: true,
+          dueDate: true,
+          boardId: true,
+          list: { select: { name: true } },
+          board: { select: { name: true } },
+        },
+      }),
+    ]);
+    return { total, cards };
+  }),
+
   quickStats: protectedProcedure.query(async ({ ctx }) => {
     const [activeCompanies, activeProjects, openTasks, unpaidInvoices] = await Promise.all([
       ctx.db.company.count({ where: { status: "ACTIVE" } }),

@@ -13,13 +13,17 @@ import {
   Plus,
   Tag,
   Trash2,
+  UserPlus,
+  Users,
   X,
 } from "lucide-react";
 import { useRef, useState } from "react";
 
+import { AssigneePicker } from "~/components/board/assignee-picker";
 import { LabelPicker } from "~/components/board/label-picker";
 import { ConfirmDialog } from "~/components/shared/confirm-dialog";
 import { Markdown } from "~/components/shared/markdown";
+import { Avatar } from "~/components/ui/avatar";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Dialog, DialogContent } from "~/components/ui/dialog";
@@ -27,6 +31,8 @@ import { Input } from "~/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
 import { Textarea } from "~/components/ui/textarea";
 import { toast } from "~/components/ui/toast";
+import { describeCardActivity } from "~/lib/activity-text";
+import { formatFull, timeAgo } from "~/lib/time";
 import { cn } from "~/lib/utils";
 import { PHOTOS, coverBackground, isImageCover } from "~/lib/wallpapers";
 import { api } from "~/trpc/react";
@@ -56,6 +62,7 @@ export function CardModal({
 }) {
   const utils = api.useUtils();
   const { data: card } = api.card.byId.useQuery(cardId ?? "", { enabled: !!cardId });
+  const { data: me } = api.user.me.useQuery();
 
   const invalidate = async () => {
     if (!cardId) return;
@@ -77,9 +84,16 @@ export function CardModal({
   const saveTemplate = api.card.saveAsTemplate.useMutation({ onSuccess: invalidate });
   const convertItem = api.card.convertItemToCard.useMutation({ onSuccess: invalidate });
   const addComment = api.card.addComment.useMutation({ onSuccess: invalidate });
-  const deleteComment = api.card.deleteComment.useMutation({ onSuccess: invalidate });
+  const deleteComment = api.card.deleteComment.useMutation({
+    onSuccess: invalidate,
+    onError: (e) => toast.error(e.message),
+  });
   const addAttachment = api.card.addAttachment.useMutation({ onSuccess: invalidate });
   const deleteAttachment = api.card.deleteAttachment.useMutation({ onSuccess: invalidate });
+  const setAssignee = api.card.setAssignee.useMutation({
+    onSuccess: () => Promise.all([invalidate(), utils.dashboard.myCards.invalidate()]),
+    onError: (e) => toast.error(e.message),
+  });
 
   const [editingDescription, setEditingDescription] = useState(false);
   const [description, setDescription] = useState("");
@@ -167,6 +181,45 @@ export function CardModal({
                     </p>
                   </div>
                 </div>
+
+                {/* who it's assigned to */}
+                {card.assignees.length > 0 ? (
+                  <section aria-label="Assigned to" className="ps-8">
+                    <h3 className="mb-1.5 text-sm text-ink-subtle">Assigned to</h3>
+                    <ul className="flex flex-wrap items-center gap-1.5">
+                      {card.assignees.map((person) => (
+                        <li
+                          key={person.id}
+                          className={cn(
+                            "glass-chip inline-flex items-center gap-1.5 py-1 ps-1 pe-2.5 text-sm text-ink",
+                            person.deactivatedAt && "text-ink-subtle",
+                          )}
+                          title={`Assigned ${formatFull(person.assignedAt)}`}
+                        >
+                          <Avatar name={person.displayName} size={22} />
+                          {person.displayName}
+                          {person.id === me?.id ? (
+                            <span className="text-ink-subtle">(you)</span>
+                          ) : null}
+                          {person.deactivatedAt ? (
+                            <span className="text-ink-subtle">· no access</span>
+                          ) : null}
+                        </li>
+                      ))}
+                      <li>
+                        <AssigneePicker
+                          boardId={card.board.id}
+                          cardId={card.id}
+                          assigneeIds={card.assignees.map((a) => a.id)}
+                        >
+                          <Button variant="ghost" size="iconSm" aria-label="Change who is assigned">
+                            <Plus aria-hidden />
+                          </Button>
+                        </AssigneePicker>
+                      </li>
+                    </ul>
+                  </section>
+                ) : null}
 
                 {/* labels + dates summary */}
                 {(card.labels.length > 0 || card.dueDate || card.startDate) && (
@@ -411,27 +464,40 @@ export function CardModal({
                     </Button>
                   </form>
                   <ul className="space-y-2.5">
-                    {card.comments.map((c) => (
-                      <li key={c.id} className="glass-chip !rounded-md px-3 py-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <time
-                            dateTime={new Date(c.createdAt).toISOString()}
-                            className="text-xs text-ink-subtle"
-                          >
-                            {new Date(c.createdAt).toLocaleString()}
-                          </time>
-                          <Button
-                            variant="ghost"
-                            size="iconSm"
-                            aria-label="Delete comment"
-                            onClick={() => deleteComment.mutate(c.id)}
-                          >
-                            <X aria-hidden />
-                          </Button>
-                        </div>
-                        <p className="text-md whitespace-pre-wrap text-ink">{c.body}</p>
-                      </li>
-                    ))}
+                    {card.comments.map((c) => {
+                      const author = c.author?.displayName ?? "Former member";
+                      const canDelete = c.authorId === me?.id || me?.role === "ADMIN";
+                      return (
+                        <li key={c.id} className="flex gap-2.5">
+                          <Avatar name={author} size={28} className="mt-1" />
+                          <div className="glass-chip min-w-0 flex-1 !rounded-md px-3 py-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="text-sm">
+                                <span className="font-medium text-ink">{author}</span>{" "}
+                                <time
+                                  dateTime={new Date(c.createdAt).toISOString()}
+                                  title={formatFull(c.createdAt)}
+                                  className="text-ink-subtle"
+                                >
+                                  {timeAgo(c.createdAt)}
+                                </time>
+                              </p>
+                              {canDelete ? (
+                                <Button
+                                  variant="ghost"
+                                  size="iconSm"
+                                  aria-label={`Delete ${author}'s comment`}
+                                  onClick={() => deleteComment.mutate(c.id)}
+                                >
+                                  <X aria-hidden />
+                                </Button>
+                              ) : null}
+                            </div>
+                            <p className="text-md whitespace-pre-wrap text-ink">{c.body}</p>
+                          </div>
+                        </li>
+                      );
+                    })}
                   </ul>
                 </section>
 
@@ -470,20 +536,26 @@ export function CardModal({
                 {/* activity */}
                 <section aria-label="Activity" className="ps-8">
                   <h3 className="mb-2 font-semibold text-ink">Activity</h3>
-                  <ol className="space-y-1.5">
-                    {card.activity.map((a) => (
-                      <li key={a.id} className="flex items-baseline gap-2 text-sm">
-                        <span className="font-medium text-ink-secondary">
-                          {a.action.toLowerCase()}
-                        </span>
-                        <time
-                          dateTime={new Date(a.createdAt).toISOString()}
-                          className="text-ink-subtle"
-                        >
-                          {new Date(a.createdAt).toLocaleString()}
-                        </time>
-                      </li>
-                    ))}
+                  <ol className="space-y-2.5">
+                    {card.activity.map((a) => {
+                      const who = a.actor?.displayName ?? (a.actorId ? "Former member" : "Automation");
+                      return (
+                        <li key={a.id} className="flex items-start gap-2.5 text-md">
+                          <Avatar name={who} size={24} className="mt-0.5" />
+                          <p className="min-w-0 flex-1 text-ink-secondary">
+                            <span className="font-medium text-ink">{who}</span>{" "}
+                            {describeCardActivity(a)}
+                            <time
+                              dateTime={new Date(a.createdAt).toISOString()}
+                              title={formatFull(a.createdAt)}
+                              className="block text-sm text-ink-subtle"
+                            >
+                              {timeAgo(a.createdAt)}
+                            </time>
+                          </p>
+                        </li>
+                      );
+                    })}
                   </ol>
                 </section>
               </div>
@@ -493,6 +565,30 @@ export function CardModal({
                 <p className="text-xs font-semibold tracking-wide text-ink-subtle uppercase">
                   Add to card
                 </p>
+                {me && !card.assignees.some((a) => a.id === me.id) ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="w-full justify-start"
+                    loading={setAssignee.isPending}
+                    onClick={() =>
+                      setAssignee.mutate({ cardId: card.id, userId: me.id, assigned: true })
+                    }
+                  >
+                    <UserPlus aria-hidden />
+                    Assign to me
+                  </Button>
+                ) : null}
+                <AssigneePicker
+                  boardId={card.board.id}
+                  cardId={card.id}
+                  assigneeIds={card.assignees.map((a) => a.id)}
+                >
+                  <Button variant="secondary" size="sm" className="w-full justify-start">
+                    <Users aria-hidden />
+                    People
+                  </Button>
+                </AssigneePicker>
                 <LabelPicker
                   boardId={card.board.id}
                   cardId={card.id}

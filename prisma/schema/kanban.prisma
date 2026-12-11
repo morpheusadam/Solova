@@ -68,6 +68,7 @@ model Card {
   attachments CardAttachment[]
   activity    CardActivity[]
   timeEntries TimeEntry[]
+  assignees   CardAssignee[]
 
   @@index([listId])
   @@index([boardId])
@@ -137,6 +138,8 @@ model CardComment {
   id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   cardId    String   @map("card_id") @db.Uuid
   card      Card     @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  authorId  String?  @map("author_id") @db.Uuid
+  author    User?    @relation(fields: [authorId], references: [id], onDelete: SetNull)
   body      String
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -164,6 +167,8 @@ enum CardActivityAction {
   COMMENTED
   UPDATED
   ARCHIVED
+  ASSIGNED
+  UNASSIGNED
 
   @@map("card_activity_action")
 }
@@ -175,6 +180,9 @@ model CardActivity {
   cardId    String             @map("card_id") @db.Uuid
   card      Card               @relation(fields: [cardId], references: [id], onDelete: Cascade)
   boardId   String             @map("board_id") @db.Uuid
+  /// Who did it; null when an automation rule did it.
+  actorId   String?            @map("actor_id") @db.Uuid
+  actor     User?              @relation(fields: [actorId], references: [id], onDelete: SetNull)
   action    CardActivityAction
   meta      Json?
   createdAt DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -183,4 +191,19 @@ model CardActivity {
   @@index([boardId])
   @@index([createdAt])
   @@map("card_activity")
+}
+
+/// Team members a card is assigned to.
+model CardAssignee {
+  cardId       String   @map("card_id") @db.Uuid
+  card         Card     @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  userId       String   @map("user_id") @db.Uuid
+  user         User     @relation("assignee", fields: [userId], references: [id], onDelete: Cascade)
+  assignedById String?  @map("assigned_by_id") @db.Uuid
+  assignedBy   User?    @relation("assigner", fields: [assignedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@id([cardId, userId])
+  @@index([userId])
+  @@map("card_assignees")
 }

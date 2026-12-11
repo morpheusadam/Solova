@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 
 import { Wordmark } from "~/components/layout/sidebar";
-import { auth } from "~/server/auth";
+import { getCurrentUser } from "~/server/auth";
 
 import { LoginForm } from "./login-form";
 
@@ -15,8 +15,8 @@ const AREAS = [
 ];
 
 export default async function LoginPage() {
-  const session = await auth();
-  if (session?.user) redirect("/dashboard");
+  // A deactivated account's old session cookie lands here too; it gets the form.
+  if (await getCurrentUser()) redirect("/dashboard");
 
   return (
     <main className="grid min-h-dvh bg-canvas lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">

@@ -25,6 +25,7 @@ import { CardModal } from "~/components/board/card-modal";
 import { Kanban } from "~/components/board/kanban";
 import { BackgroundPicker } from "~/components/shared/background-picker";
 import { ConfirmDialog } from "~/components/shared/confirm-dialog";
+import { Avatar } from "~/components/ui/avatar";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
@@ -43,10 +44,21 @@ import { toast } from "~/components/ui/toast";
 import { cn } from "~/lib/utils";
 import { api } from "~/trpc/react";
 
-export function BoardScreen({ boardId }: { boardId: string }) {
+const NO_ONE = "none";
+
+export function BoardScreen({
+  boardId,
+  initialCardId,
+}: {
+  boardId: string;
+  /** From a `?card=` link (dashboard, activity log): open that card straight away. */
+  initialCardId?: string;
+}) {
   const router = useRouter();
   const utils = api.useUtils();
   const { data: board, isLoading } = api.board.byId.useQuery(boardId);
+  const { data: people } = api.user.directory.useQuery();
+  const { data: me } = api.user.me.useQuery();
 
   const update = api.board.update.useMutation({
     onSuccess: () => utils.board.invalidate(),
@@ -62,14 +74,23 @@ export function BoardScreen({ boardId }: { boardId: string }) {
       Promise.all([utils.board.byId.invalidate(boardId), utils.card.archived.invalidate(boardId)]),
   });
 
-  const [openCardId, setOpenCardId] = useState<string | null>(null);
+  const [openCardId, setOpenCardId] = useState<string | null>(initialCardId ?? null);
+  const closeCard = () => {
+    setOpenCardId(null);
+    // Drop ?card= so a refresh doesn't reopen it.
+    if (window.location.search.includes("card=")) {
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+  };
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   // filters (spec §5: label filter + search)
   const [search, setSearch] = useState("");
   const [labelFilter, setLabelFilter] = useState<string[]>([]);
   const [hideCompleted, setHideCompleted] = useState(false);
-  const filtersActive = Boolean(search) || labelFilter.length > 0 || hideCompleted;
+  const [personFilter, setPersonFilter] = useState<string[]>([]);
+  const filtersActive =
+    Boolean(search) || labelFilter.length > 0 || hideCompleted || personFilter.length > 0;
 
   const filteredBoard = useMemo(() => {
     if (!board || !filtersActive) return board;
@@ -86,11 +107,23 @@ export function BoardScreen({ boardId }: { boardId: string }) {
             !card.labels.some((l) => labelFilter.includes(l.id))
           )
             return false;
+          if (
+            personFilter.length > 0 &&
+            !(personFilter.includes(NO_ONE) && card.assignees.length === 0) &&
+            !card.assignees.some((a) => personFilter.includes(a.id))
+          )
+            return false;
           return true;
         }),
       })),
     };
-  }, [board, filtersActive, search, hideCompleted, labelFilter]);
+  }, [board, filtersActive, search, hideCompleted, labelFilter, personFilter]);
+
+  const togglePerson = (id: string, on: boolean) =>
+    setPersonFilter((prev) => (on ? [...prev, id] : prev.filter((x) => x !== id)));
+  const filterPeople = [...(people ?? [])].sort(
+    (a, b) => Number(b.id === me?.id) - Number(a.id === me?.id),
+  );
 
   if (isLoading || !board || !filteredBoard) {
     return <Skeleton className="h-[70dvh]" />;
@@ -165,6 +198,36 @@ export function BoardScreen({ boardId }: { boardId: string }) {
                   placeholder="Search card titles…"
                 />
                 <div>
+                  <p className="mb-1.5 text-sm font-medium text-ink-secondary">Assigned to</p>
+                  <div className="flex max-h-48 flex-col gap-1 overflow-y-auto">
+                    {filterPeople.map((person) => (
+                      <label
+                        key={person.id}
+                        className="flex cursor-pointer items-center gap-2 text-md text-ink"
+                      >
+                        <Checkbox
+                          checked={personFilter.includes(person.id)}
+                          onCheckedChange={(c) => togglePerson(person.id, c === true)}
+                        />
+                        <Avatar name={person.displayName} size={20} />
+                        <span className="truncate">
+                          {person.displayName}
+                          {person.id === me?.id ? (
+                            <span className="text-ink-subtle"> (you)</span>
+                          ) : null}
+                        </span>
+                      </label>
+                    ))}
+                    <label className="flex cursor-pointer items-center gap-2 text-md text-ink">
+                      <Checkbox
+                        checked={personFilter.includes(NO_ONE)}
+                        onCheckedChange={(c) => togglePerson(NO_ONE, c === true)}
+                      />
+                      No one assigned
+                    </label>
+                  </div>
+                </div>
+                <div>
                   <p className="mb-1.5 text-sm font-medium text-ink-secondary">Labels</p>
                   <div className="flex flex-col gap-1">
                     {board.labels.map((label) => (
@@ -209,6 +272,7 @@ export function BoardScreen({ boardId }: { boardId: string }) {
                         setSearch("");
                         setLabelFilter([]);
                         setHideCompleted(false);
+                        setPersonFilter([]);
                       }}
                     >
                       Clear filters
@@ -345,7 +409,7 @@ export function BoardScreen({ boardId }: { boardId: string }) {
         </div>
       </Tabs>
 
-      <CardModal cardId={openCardId} onClose={() => setOpenCardId(null)} />
+      <CardModal cardId={openCardId} onClose={closeCard} />
 
       <ConfirmDialog
         open={deleteOpen}

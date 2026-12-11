@@ -27,13 +27,32 @@ export const cardRouter = createTRPCRouter({
           orderBy: { position: "asc" },
           include: { items: { orderBy: { position: "asc" } } },
         },
-        comments: { orderBy: { createdAt: "desc" } },
+        comments: {
+          orderBy: { createdAt: "desc" },
+          include: { author: { select: { id: true, displayName: true } } },
+        },
         attachments: { orderBy: { createdAt: "desc" } },
-        activity: { orderBy: { createdAt: "desc" }, take: 30 },
+        activity: {
+          orderBy: { createdAt: "desc" },
+          take: 40,
+          include: { actor: { select: { id: true, displayName: true } } },
+        },
+        assignees: {
+          orderBy: { createdAt: "asc" },
+          include: { user: { select: { id: true, displayName: true, deactivatedAt: true } } },
+        },
       },
     });
     if (!card) throw new TRPCError({ code: "NOT_FOUND" });
-    return { ...card, labels: card.labels.map((cl) => cl.label) };
+    return {
+      ...card,
+      labels: card.labels.map((cl) => cl.label),
+      assignees: card.assignees.map((a) => ({
+        ...a.user,
+        assignedAt: a.createdAt,
+        assignedById: a.assignedById,
+      })),
+    };
   }),
 
   create: protectedProcedure.input(cardCreateInput).mutation(({ ctx, input }) =>
@@ -53,6 +72,7 @@ export const cardRouter = createTRPCRouter({
         },
       });
       await logCardActivity(tx, {
+          actorId: ctx.user.id,
         cardId: card.id,
         boardId: list.boardId,
         action: "CREATED",
@@ -121,6 +141,7 @@ export const cardRouter = createTRPCRouter({
           });
         }
         await logCardActivity(tx, {
+          actorId: ctx.user.id,
           cardId: card.id,
           boardId: list.boardId,
           action: "CREATED",
@@ -194,6 +215,7 @@ export const cardRouter = createTRPCRouter({
         },
       });
       await logCardActivity(tx, {
+          actorId: ctx.user.id,
         cardId: card.id,
         boardId: card.boardId,
         action: completionChanged && data.isCompleted ? "COMPLETED" : "UPDATED",
@@ -204,7 +226,7 @@ export const cardRouter = createTRPCRouter({
   ),
 
   move: protectedProcedure.input(cardMoveInput).mutation(({ ctx, input }) =>
-    ctx.db.$transaction((tx) => moveCard(tx, input)),
+    ctx.db.$transaction((tx) => moveCard(tx, { ...input, actorId: ctx.user.id })),
   ),
 
   rebalance: protectedProcedure.input(uuid).mutation(({ ctx, input }) =>
@@ -220,6 +242,7 @@ export const cardRouter = createTRPCRouter({
           data: { archivedAt: input.archived ? new Date() : null },
         });
         await logCardActivity(tx, {
+          actorId: ctx.user.id,
           cardId: card.id,
           boardId: card.boardId,
           action: input.archived ? "ARCHIVED" : "UPDATED",
@@ -352,6 +375,7 @@ export const cardRouter = createTRPCRouter({
       });
       await tx.checklistItem.delete({ where: { id: item.id } });
       await logCardActivity(tx, {
+          actorId: ctx.user.id,
         cardId: card.id,
         boardId: parent.boardId,
         action: "CREATED",
@@ -366,9 +390,12 @@ export const cardRouter = createTRPCRouter({
     .input(z.object({ cardId: uuid, body: z.string().min(1).max(10000) }))
     .mutation(({ ctx, input }) =>
       ctx.db.$transaction(async (tx) => {
-        const comment = await tx.cardComment.create({ data: input });
+        const comment = await tx.cardComment.create({
+          data: { ...input, authorId: ctx.user.id },
+        });
         const card = await tx.card.findUniqueOrThrow({ where: { id: input.cardId } });
         await logCardActivity(tx, {
+          actorId: ctx.user.id,
           cardId: card.id,
           boardId: card.boardId,
           action: "COMMENTED",
@@ -377,10 +404,60 @@ export const cardRouter = createTRPCRouter({
       }),
     ),
 
+  /** Only the person who wrote a comment, or an admin, can delete it. */
   deleteComment: protectedProcedure.input(uuid).mutation(async ({ ctx, input }) => {
+    const comment = await ctx.db.cardComment.findUnique({ where: { id: input } });
+    if (!comment) throw new TRPCError({ code: "NOT_FOUND" });
+    if (comment.authorId !== ctx.user.id && ctx.user.role !== "ADMIN") {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Only the person who wrote a comment, or an admin, can delete it.",
+      });
+    }
     await ctx.db.cardComment.delete({ where: { id: input } });
     return { ok: true };
   }),
+
+  // ── people ──────────────────────────────────────────────────────────────
+  /** Assigns a team member to a card, or removes them. Safe to repeat. */
+  setAssignee: protectedProcedure
+    .input(z.object({ cardId: uuid, userId: uuid, assigned: z.boolean() }))
+    .mutation(({ ctx, input }) =>
+      ctx.db.$transaction(async (tx) => {
+        const card = await tx.card.findUnique({ where: { id: input.cardId } });
+        if (!card) throw new TRPCError({ code: "NOT_FOUND", message: "Card not found." });
+        const person = await tx.user.findUnique({ where: { id: input.userId } });
+        if (!person) throw new TRPCError({ code: "NOT_FOUND", message: "Person not found." });
+
+        const key = { cardId_userId: { cardId: card.id, userId: person.id } };
+        const existing = await tx.cardAssignee.findUnique({ where: key });
+
+        if (input.assigned && !existing) {
+          if (person.deactivatedAt) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: `${person.displayName} no longer has access to MexCode.`,
+            });
+          }
+          await tx.cardAssignee.create({
+            data: { cardId: card.id, userId: person.id, assignedById: ctx.user.id },
+          });
+        } else if (!input.assigned && existing) {
+          await tx.cardAssignee.delete({ where: key });
+        } else {
+          return { assigned: input.assigned, changed: false };
+        }
+
+        await logCardActivity(tx, {
+          actorId: ctx.user.id,
+          cardId: card.id,
+          boardId: card.boardId,
+          action: input.assigned ? "ASSIGNED" : "UNASSIGNED",
+          meta: { userId: person.id, name: person.displayName },
+        });
+        return { assigned: input.assigned, changed: true };
+      }),
+    ),
 
   addAttachment: protectedProcedure
     .input(z.object({ cardId: uuid, fileUrl: z.string().min(1), fileName: z.string().min(1).max(300) }))
@@ -389,6 +466,7 @@ export const cardRouter = createTRPCRouter({
         const attachment = await tx.cardAttachment.create({ data: input });
         const card = await tx.card.findUniqueOrThrow({ where: { id: input.cardId } });
         await logCardActivity(tx, {
+          actorId: ctx.user.id,
           cardId: card.id,
           boardId: card.boardId,
           action: "UPDATED",

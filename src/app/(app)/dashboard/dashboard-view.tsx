@@ -13,12 +13,16 @@ import {
   YAxis,
 } from "recharts";
 
+import Link from "next/link";
+
+import { ActivityLine } from "~/components/activity/activity-line";
 import { CHART_TOOLTIP } from "~/lib/chart-theme";
 import { Heatmap } from "~/components/dashboard/heatmap";
 import { MoneyText, useMoney } from "~/components/shared/money";
 import { PageHeader } from "~/components/shared/page-header";
 import { Badge } from "~/components/ui/badge";
 import { Skeleton } from "~/components/ui/skeleton";
+import { formatDay } from "~/lib/time";
 import { cn } from "~/lib/utils";
 import { api } from "~/trpc/react";
 
@@ -38,10 +42,15 @@ export function DashboardView() {
   const { data: stats } = api.dashboard.taskStats.useQuery({});
   const { data: income } = api.dashboard.income.useQuery();
   const { data: quick } = api.dashboard.quickStats.useQuery();
+  const { data: mine } = api.dashboard.myCards.useQuery();
+  const { data: recent } = api.activity.list.useQuery({ limit: 6 });
 
   return (
     <>
-      <PageHeader title="Dashboard" description="Your work and money at a glance." />
+      <PageHeader
+        title="Dashboard"
+        description="Your tasks, the team's latest changes, and the money, at a glance."
+      />
 
       {/* at a glance: one container split by 1px lines, label over figure */}
       <section
@@ -71,6 +80,88 @@ export function DashboardView() {
           </div>
         ))}
       </section>
+
+      {/* the team: what's on your plate, and what changed lately */}
+      <div className="mb-4 grid gap-4 lg:grid-cols-2">
+        <section aria-labelledby="mine-heading" className="glass-card p-4">
+          <div className="mb-3 flex items-baseline justify-between gap-3">
+            <h2 id="mine-heading" className="font-semibold text-ink">
+              Assigned to you
+            </h2>
+            {mine && mine.total > mine.cards.length ? (
+              <span className="text-sm text-ink-subtle">
+                {mine.cards.length} of {mine.total} shown
+              </span>
+            ) : null}
+          </div>
+          {!mine ? (
+            <Skeleton className="h-40" />
+          ) : mine.cards.length === 0 ? (
+            <p className="py-6 text-md text-ink-subtle">
+              Nothing is assigned to you right now. When someone assigns you a card, it
+              shows up here.
+            </p>
+          ) : (
+            <ul className="-mx-2 flex flex-col">
+              {mine.cards.map((card) => {
+                const overdue = card.dueDate && new Date(card.dueDate) < new Date();
+                return (
+                  <li key={card.id}>
+                    <Link
+                      href={`/boards/${card.boardId}?card=${card.id}`}
+                      className="flex items-baseline gap-3 rounded-sm px-2 py-2 hover:bg-surface-hover"
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-md text-ink">{card.title}</span>
+                        <span className="block truncate text-sm text-ink-subtle">
+                          {card.board.name} · {card.list.name}
+                        </span>
+                      </span>
+                      {card.dueDate ? (
+                        <span
+                          className={cn(
+                            "shrink-0 text-sm tabular-nums",
+                            overdue ? "font-medium text-ink-danger" : "text-ink-secondary",
+                          )}
+                        >
+                          {overdue ? "Overdue · " : "Due "}
+                          {formatDay(card.dueDate)}
+                        </span>
+                      ) : null}
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+
+        <section aria-labelledby="recent-heading" className="glass-card p-4">
+          <div className="mb-3 flex items-baseline justify-between gap-3">
+            <h2 id="recent-heading" className="font-semibold text-ink">
+              Latest changes
+            </h2>
+            <Link href="/activity" className="text-sm text-ink-link hover:underline">
+              All activity
+            </Link>
+          </div>
+          {!recent ? (
+            <Skeleton className="h-40" />
+          ) : recent.items.length === 0 ? (
+            <p className="py-6 text-md text-ink-subtle">
+              Nothing yet. Every change anyone makes is listed here with their name.
+            </p>
+          ) : (
+            <ul className="flex flex-col gap-3">
+              {recent.items.map((event) => (
+                <li key={event.id}>
+                  <ActivityLine event={event} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
 
       {/* heatmap (spec §6.1) */}
       <section aria-label="Activity heatmap" className="glass-card mb-4 p-4">

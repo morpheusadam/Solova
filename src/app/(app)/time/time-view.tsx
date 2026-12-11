@@ -6,6 +6,7 @@ import { useState } from "react";
 import { Field } from "~/components/shared/field";
 import { MoneyText, useMoney } from "~/components/shared/money";
 import { PageHeader } from "~/components/shared/page-header";
+import { Avatar } from "~/components/ui/avatar";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Dialog, DialogContent, DialogFooter } from "~/components/ui/dialog";
@@ -132,13 +133,21 @@ function ManualEntryDialog({
   );
 }
 
+const EVERYONE = "everyone";
+
 export function TimeView() {
   const utils = api.useUtils();
   const money = useMoney();
-  const { data: entries, isLoading } = api.timeEntry.list.useQuery({});
+  const [person, setPerson] = useState(EVERYONE);
+  const { data: people } = api.user.list.useQuery();
+  const { data: me } = api.user.me.useQuery();
+  const { data: entries, isLoading } = api.timeEntry.list.useQuery({
+    userId: person === EVERYONE ? undefined : person,
+  });
   const remove = api.timeEntry.delete.useMutation({
     onSuccess: () =>
       Promise.all([utils.timeEntry.invalidate(), utils.dashboard.invalidate()]),
+    onError: (e) => toast.error(e.message),
   });
   const [addOpen, setAddOpen] = useState(false);
 
@@ -156,10 +165,25 @@ export function TimeView() {
         title="Time"
         description={`${formatDuration(totalSeconds)} logged · billable value ${money.format(Math.round(billableMinor))}`}
         actions={
-          <Button onClick={() => setAddOpen(true)}>
-            <Plus aria-hidden />
-            Log time
-          </Button>
+          <>
+            <Select value={person} onValueChange={setPerson}>
+              <SelectTrigger aria-label="Show time logged by" className="w-48">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={EVERYONE}>Everyone</SelectItem>
+                {people?.map((p) => (
+                  <SelectItem key={p.id} value={p.id}>
+                    {p.id === me?.id ? `${p.displayName} (you)` : p.displayName}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Button onClick={() => setAddOpen(true)}>
+              <Plus aria-hidden />
+              Log time
+            </Button>
+          </>
         }
       />
 
@@ -168,7 +192,7 @@ export function TimeView() {
       ) : !entries?.length ? (
         <EmptyState
           icon={Timer}
-          title="No time entries"
+          title={person === EVERYONE ? "No time entries" : "No time logged by this person"}
           description="Start a timer from the top bar, or log time manually."
           action={
             <Button onClick={() => setAddOpen(true)}>
@@ -182,6 +206,9 @@ export function TimeView() {
           <table className="w-full min-w-[640px] text-md">
             <thead>
               <tr className="border-b border-line text-sm text-ink-subtle">
+                <th scope="col" className="px-4 py-2.5 text-start font-medium">
+                  Person
+                </th>
                 <th scope="col" className="px-4 py-2.5 text-start font-medium">
                   Company
                 </th>
@@ -205,6 +232,12 @@ export function TimeView() {
             <tbody>
               {entries.map((entry) => (
                 <tr key={entry.id} className="border-b border-line-glass-subtle">
+                  <td className="px-4 py-2.5 text-ink">
+                    <span className="flex items-center gap-2">
+                      <Avatar name={entry.user?.displayName ?? "?"} size={24} />
+                      <span className="truncate">{entry.user?.displayName ?? "—"}</span>
+                    </span>
+                  </td>
                   <td className="px-4 py-2.5 font-medium text-ink">
                     {entry.company.name}
                     {!entry.endedAt ? (
@@ -232,14 +265,16 @@ export function TimeView() {
                     )}
                   </td>
                   <td className="px-4 py-2.5 text-end">
-                    <Button
-                      variant="ghost"
-                      size="iconSm"
-                      aria-label="Delete time entry"
-                      onClick={() => remove.mutate(entry.id)}
-                    >
-                      <X aria-hidden />
-                    </Button>
+                    {entry.userId === me?.id || me?.role === "ADMIN" ? (
+                      <Button
+                        variant="ghost"
+                        size="iconSm"
+                        aria-label="Delete time entry"
+                        onClick={() => remove.mutate(entry.id)}
+                      >
+                        <X aria-hidden />
+                      </Button>
+                    ) : null}
                   </td>
                 </tr>
               ))}

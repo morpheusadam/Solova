@@ -2,6 +2,7 @@
 
 import { Download, Plus, X } from "lucide-react";
 import { useTheme } from "next-themes";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { BackgroundPicker } from "~/components/shared/background-picker";
@@ -27,6 +28,8 @@ export function SettingsView() {
   const utils = api.useUtils();
   const { setTheme } = useTheme();
   const { data: settings, isLoading } = api.settings.get.useQuery();
+  const { data: me } = api.user.me.useQuery();
+  const isAdmin = me?.role === "ADMIN";
   const { data: rules } = api.settings.automationRules.useQuery();
 
   const update = api.settings.update.useMutation({
@@ -56,7 +59,7 @@ export function SettingsView() {
     if (settings) setPalette(settings.labelPalette as string[]);
   }, [settings]);
 
-  if (isLoading || !settings) return <Skeleton className="h-96" />;
+  if (isLoading || !settings || !me) return <Skeleton className="h-96" />;
 
   async function download() {
     try {
@@ -80,11 +83,16 @@ export function SettingsView() {
     <>
       <PageHeader
         title="Settings"
-        description="Company details, your account, appearance, automation and backups."
+        description={
+          isAdmin
+            ? "Company details, your account, appearance, automation and backups."
+            : "Your account, appearance and templates. Workspace settings are managed by admins."
+        }
       />
 
       <div className="grid gap-4 lg:grid-cols-2">
         {/* profile & locale */}
+        {isAdmin ? (
         <section className="glass-card p-5" aria-label="Company and locale">
           <h3 className="mb-4 font-semibold text-ink">Company &amp; locale</h3>
           <form
@@ -145,6 +153,7 @@ export function SettingsView() {
             </div>
           </form>
         </section>
+        ) : null}
 
         <AccountPanel />
 
@@ -156,7 +165,8 @@ export function SettingsView() {
             <Select
               value={settings.theme}
               onValueChange={(v) => {
-                update.mutate({ theme: v as "LIGHT" | "DARK" | "SYSTEM" });
+                // An admin's choice also becomes the default for new devices.
+                if (isAdmin) update.mutate({ theme: v as "LIGHT" | "DARK" | "SYSTEM" });
                 setTheme(v.toLowerCase());
               }}
             >
@@ -171,6 +181,8 @@ export function SettingsView() {
             </Select>
           </Field>
 
+          {isAdmin ? (
+          <>
           <h4 className="mt-5 mb-2 text-sm font-semibold text-ink-secondary">
             Label palette
           </h4>
@@ -229,9 +241,12 @@ export function SettingsView() {
             showDefault
             allowUpload
           />
+          </>
+          ) : null}
         </section>
 
         {/* automation */}
+        {isAdmin ? (
         <section className="glass-card p-5" aria-label="Automation rules">
           <h3 className="mb-1 font-semibold text-ink">Automation</h3>
           <p className="mb-4 text-sm text-ink-subtle">
@@ -263,6 +278,7 @@ export function SettingsView() {
             ) : null}
           </ul>
         </section>
+        ) : null}
 
         {/* templates */}
         <section className="glass-card p-5" aria-label="Templates">
@@ -312,6 +328,7 @@ export function SettingsView() {
         </section>
 
         {/* backup */}
+        {isAdmin ? (
         <section className="glass-card p-5" aria-label="Backup and export">
           <h3 className="mb-1 font-semibold text-ink">Backup &amp; export</h3>
           <p className="mb-4 text-sm text-ink-subtle">
@@ -323,13 +340,29 @@ export function SettingsView() {
             Export all data (JSON)
           </Button>
         </section>
+        ) : null}
       </div>
     </>
   );
 }
 
 function AccountPanel() {
+  const router = useRouter();
+  const utils = api.useUtils();
   const { data: account } = api.settings.account.useQuery();
+  const [nameError, setNameError] = useState<string | null>(null);
+  const updateMe = api.user.updateMe.useMutation({
+    onSuccess: async () => {
+      setNameError(null);
+      toast.success("Name saved");
+      await Promise.all([utils.user.invalidate(), utils.settings.account.invalidate()]);
+      router.refresh(); // the top bar is rendered on the server
+    },
+    onError: (e) => {
+      const fieldError = e.data?.zodError?.fieldErrors;
+      setNameError((fieldError ? Object.values(fieldError).flat()[0] : undefined) ?? e.message);
+    },
+  });
   const [error, setError] = useState<string | null>(null);
   const changePassword = api.settings.changePassword.useMutation({
     onSuccess: () => {
@@ -349,6 +382,36 @@ function AccountPanel() {
       <p className="mb-4 text-sm text-ink-subtle">
         Signed in as <span className="font-medium text-ink">{account?.email ?? "…"}</span>
       </p>
+      {account ? (
+        <form
+          className="mb-6 flex items-end gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const displayName = String(new FormData(e.currentTarget).get("displayName"));
+            updateMe.mutate({ displayName });
+          }}
+        >
+          <div className="flex-1">
+            <Field
+              id="myDisplayName"
+              label="Your name"
+              hint="Shown to the team on cards, comments and activity."
+              error={nameError ?? undefined}
+            >
+              <Input
+                id="myDisplayName"
+                name="displayName"
+                defaultValue={account.displayName}
+                autoComplete="name"
+                required
+              />
+            </Field>
+          </div>
+          <Button type="submit" variant="secondary" loading={updateMe.isPending} className="mb-6">
+            Save name
+          </Button>
+        </form>
+      ) : null}
       <form
         className="grid gap-4 sm:grid-cols-2"
         onSubmit={(e) => {

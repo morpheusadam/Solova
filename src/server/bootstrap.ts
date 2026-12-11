@@ -39,6 +39,7 @@ async function ensureAdmin() {
       email: login,
       passwordHash: await argon2.hash(password),
       displayName: process.env.ADMIN_NAME ?? `${WORKSPACE_NAME} Admin`,
+      role: "ADMIN",
     },
   });
   console.log(`[bootstrap] Created admin account "${login}".`);

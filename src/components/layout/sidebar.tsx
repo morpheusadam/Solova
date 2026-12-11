@@ -6,10 +6,12 @@ import {
   Clock,
   Contact as ContactIcon,
   FolderKanban,
+  History,
   LayoutDashboard,
   Settings,
   SquareKanban,
   StickyNote,
+  Users,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -41,6 +43,13 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
     items: [
       { href: "/time", label: "Time", icon: Clock },
       { href: "/accounting", label: "Accounting", icon: Calculator },
+    ],
+  },
+  {
+    label: "Team",
+    items: [
+      { href: "/team", label: "People", icon: Users },
+      { href: "/activity", label: "Activity", icon: History },
     ],
   },
 ];

@@ -1,4 +1,12 @@
-// ── Module: identity ── single-user auth (modeled for future multi-user) + app settings.
+// ── Module: identity ── team accounts (admins and members), the workspace
+// audit log, and app settings.
+
+enum UserRole {
+  ADMIN
+  MEMBER
+
+  @@map("user_role")
+}
 
 model User {
   id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -6,10 +14,44 @@ model User {
   passwordHash String   @map("password_hash")
   displayName  String   @map("display_name")
   avatarUrl    String?  @map("avatar_url")
+  role         UserRole @default(MEMBER)
+  /// Set when an admin removes someone's access. The row stays so their name
+  /// remains on everything they did.
+  deactivatedAt DateTime? @map("deactivated_at") @db.Timestamptz(6)
+  lastLoginAt  DateTime? @map("last_login_at") @db.Timestamptz(6)
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
+  cardActivity     CardActivity[]
+  cardComments     CardComment[]
+  assignments      CardAssignee[] @relation("assignee")
+  assignmentsGiven CardAssignee[] @relation("assigner")
+  timeEntries      TimeEntry[]
+  auditEvents      AuditEvent[]
+
   @@map("users")
+}
+
+/// Workspace-wide record of who did what and when. One row per change made
+/// through the API (see the audit middleware in server/api/trpc.ts).
+model AuditEvent {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  actorId    String?  @map("actor_id") @db.Uuid
+  actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  /// The API action, e.g. "company.create" or "card.move".
+  action     String
+  entityType String?  @map("entity_type")
+  entityId   String?  @map("entity_id")
+  /// Name or title of the thing acted on, captured at the time.
+  summary    String?
+  /// Where the thing can be opened, when it still exists.
+  href       String?
+  meta       Json?
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([createdAt])
+  @@index([actorId, createdAt])
+  @@map("audit_events")
 }
 
 enum Theme {
