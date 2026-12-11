@@ -22,6 +22,7 @@ import {
 } from "~/components/ui/select";
 import { Textarea } from "~/components/ui/textarea";
 import { toast } from "~/components/ui/toast";
+import { branchMonthlyMinor, branchesLabel } from "~/lib/billing";
 import { minorUnitFactor } from "~/lib/money";
 import { billingModels, companyInput, companyStatuses } from "~/schemas/company";
 import { api } from "~/trpc/react";
@@ -33,6 +34,7 @@ const BILLING_LABEL: Record<(typeof billingModels)[number], string> = {
   PER_PROJECT: "Per project",
   PER_TASK: "Per task",
   HOURLY: "Hourly",
+  PER_BRANCH: "Per branch, monthly",
 };
 
 const RATE_LABEL: Record<(typeof billingModels)[number], string> = {
@@ -40,6 +42,7 @@ const RATE_LABEL: Record<(typeof billingModels)[number], string> = {
   PER_PROJECT: "Typical project rate",
   PER_TASK: "Rate per task",
   HOURLY: "Hourly rate",
+  PER_BRANCH: "Price per branch, per month",
 };
 
 export function CompanyFormDialog({
@@ -83,6 +86,10 @@ export function CompanyFormDialog({
   const billingModel = form.watch("billingModel");
   const currency = form.watch("currencyCode") ?? money.currency;
   const factor = minorUnitFactor(currency);
+  const perBranch = billingModel === "PER_BRANCH";
+  const branchTotal = perBranch
+    ? branchMonthlyMinor(form.watch("defaultRateMinor"), form.watch("branchCount"))
+    : null;
 
   async function onSubmit(values: FormValues) {
     try {
@@ -157,6 +164,7 @@ export function CompanyFormDialog({
           <Field
             id="defaultRate"
             label={`${RATE_LABEL[billingModel as (typeof billingModels)[number]]} (${currency})`}
+            required={perBranch}
             error={errors.defaultRateMinor?.message}
           >
             <Input
@@ -174,8 +182,45 @@ export function CompanyFormDialog({
                   ? company.defaultRateMinor / factor
                   : undefined
               }
+              required={perBranch}
             />
           </Field>
+          {perBranch ? (
+            <>
+              <Field
+                id="branchCount"
+                label="Number of branches"
+                required
+                error={errors.branchCount?.message}
+              >
+                <Input
+                  id="branchCount"
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  step={1}
+                  required
+                  defaultValue={company?.branchCount ?? undefined}
+                  {...form.register("branchCount", {
+                    setValueAs: (v: string) => (v === "" || v == null ? null : Number(v)),
+                  })}
+                />
+              </Field>
+              <p className="self-end pb-2.5 text-md text-ink-secondary" aria-live="polite">
+                {branchTotal != null ? (
+                  <>
+                    {branchesLabel(form.watch("branchCount") ?? 0)} ×{" "}
+                    {money.format(form.watch("defaultRateMinor") ?? 0, currency)} ={" "}
+                    <span className="font-semibold text-ink">
+                      {money.format(branchTotal, currency)} a month
+                    </span>
+                  </>
+                ) : (
+                  "Enter the price and the number of branches to see the monthly total."
+                )}
+              </p>
+            </>
+          ) : null}
 
           <Field id="email" label="Email" error={errors.email?.message}>
             <Input id="email" type="email" {...form.register("email")} />

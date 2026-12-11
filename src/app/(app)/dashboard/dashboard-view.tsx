@@ -34,6 +34,7 @@ const BILLING_SHORT: Record<string, string> = {
   PER_PROJECT: "per project",
   PER_TASK: "per task",
   HOURLY: "hourly",
+  PER_BRANCH: "per branch",
 };
 
 export function DashboardView() {

@@ -7,6 +7,8 @@ enum BillingModel {
   PER_PROJECT
   PER_TASK
   HOURLY
+  /// A monthly price per branch (location) × the number of branches.
+  PER_BRANCH
 
   @@map("billing_model")
 }
@@ -33,7 +35,10 @@ model Company {
   logoUrl          String?       @map("logo_url")
   notes            String?
   billingModel     BillingModel  @map("billing_model")
+  /// The rate for the billing model; for PER_BRANCH, the monthly price per branch.
   defaultRateMinor BigInt?       @map("default_rate_minor")
+  /// Number of branches billed, for PER_BRANCH.
+  branchCount      Int?          @map("branch_count")
   currencyCode     String?       @map("currency_code") @db.Char(3)
   status           CompanyStatus @default(ACTIVE)
   createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -105,6 +110,10 @@ model Contract {
   endDate            DateTime?              @map("end_date") @db.Date
   valueMinor         BigInt?                @map("value_minor")
   billingPeriod      ContractBillingPeriod? @map("billing_period")
+  /// Charged per branch when both are set; monthlyAmountMinor is then their
+  /// product, kept in step by the contract router.
+  pricePerBranchMinor BigInt?               @map("price_per_branch_minor")
+  branchCount        Int?                   @map("branch_count")
   monthlyAmountMinor BigInt?                @map("monthly_amount_minor")
   status             ContractStatus         @default(DRAFT)
   fileUrl            String?                @map("file_url")

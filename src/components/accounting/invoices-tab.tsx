@@ -19,6 +19,7 @@ import {
 } from "~/components/ui/select";
 import { Skeleton } from "~/components/ui/skeleton";
 import { toast } from "~/components/ui/toast";
+import { branchMonthlyMinor, branchesLabel } from "~/lib/billing";
 import { minorUnitFactor } from "~/lib/money";
 import { api } from "~/trpc/react";
 
@@ -55,6 +56,10 @@ function InvoiceCreateDialog({
   const { data: products } = api.product.list.useQuery({ activeOnly: true });
 
   const [companyId, setCompanyId] = useState("");
+  const [contractId, setContractId] = useState<string | null>(null);
+  const { data: contracts } = api.contract.listByCompany.useQuery(companyId, {
+    enabled: Boolean(companyId),
+  });
   const [issueDate, setIssueDate] = useState(new Date().toISOString().slice(0, 10));
   const [dueDate, setDueDate] = useState("");
   const [lines, setLines] = useState<DraftLine[]>([
@@ -62,6 +67,36 @@ function InvoiceCreateDialog({
   ]);
 
   const create = api.accounting.createInvoice.useMutation();
+
+  // Per-branch billing on the company or its active contracts, ready to add
+  // as one line: quantity = branches, unit price = price per branch.
+  const month = new Date(issueDate || Date.now()).toLocaleDateString(undefined, {
+    month: "long",
+    year: "numeric",
+  });
+  const company = companies?.find((c) => c.id === companyId);
+  const branchCharges = [
+    ...(company?.billingModel === "PER_BRANCH" && company.defaultRateMinor && company.branchCount
+      ? [
+          {
+            key: "company",
+            contractId: null,
+            name: "Monthly service",
+            branches: company.branchCount,
+            priceMinor: company.defaultRateMinor,
+          },
+        ]
+      : []),
+    ...(contracts ?? [])
+      .filter((c) => c.status === "ACTIVE" && c.pricePerBranchMinor != null && c.branchCount)
+      .map((c) => ({
+        key: c.id,
+        contractId: c.id,
+        name: c.title,
+        branches: c.branchCount!,
+        priceMinor: c.pricePerBranchMinor!,
+      })),
+  ];
 
   const subtotal = lines.reduce((s, l) => s + l.quantity * l.unitPrice, 0);
 
@@ -73,6 +108,7 @@ function InvoiceCreateDialog({
     try {
       await create.mutateAsync({
         companyId,
+        contractId,
         issueDate: new Date(issueDate),
         dueDate: dueDate ? new Date(dueDate) : null,
         taxMinor: 0,
@@ -87,6 +123,7 @@ function InvoiceCreateDialog({
       await utils.accounting.invalidate();
       onOpenChange(false);
       setLines([{ description: "", quantity: 1, unitPrice: 0 }]);
+      setContractId(null);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not create invoice");
     }
@@ -98,7 +135,13 @@ function InvoiceCreateDialog({
         <form onSubmit={onSubmit} className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-3">
             <Field id="invCompany" label="Company" required>
-              <Select value={companyId} onValueChange={setCompanyId}>
+              <Select
+                value={companyId}
+                onValueChange={(id) => {
+                  setCompanyId(id);
+                  setContractId(null);
+                }}
+              >
                 <SelectTrigger id="invCompany">
                   <SelectValue placeholder="Select…" />
                 </SelectTrigger>
@@ -129,8 +172,47 @@ function InvoiceCreateDialog({
             </Field>
           </div>
 
+          {branchCharges.length > 0 ? (
+            <div className="rounded-md bg-surface-raised p-3">
+              <p className="mb-2 text-sm text-ink-secondary">
+                {company?.name} is billed per branch. Add the monthly charge:
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {branchCharges.map((charge) => (
+                  <Button
+                    key={charge.key}
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setLines((ls) => [
+                        ...ls.filter((l) => l.description || l.unitPrice),
+                        {
+                          description: `${charge.name}, per branch — ${month}`,
+                          quantity: charge.branches,
+                          unitPrice: charge.priceMinor / factor,
+                        },
+                      ]);
+                      if (charge.contractId) setContractId(charge.contractId);
+                    }}
+                  >
+                    <Plus aria-hidden />
+                    {charge.contractId ? `${charge.name}: ` : ""}
+                    {branchesLabel(charge.branches)} × {money.format(charge.priceMinor)} ={" "}
+                    {money.format(branchMonthlyMinor(charge.priceMinor, charge.branches))}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
           <fieldset>
             <legend className="mb-1.5 text-sm font-medium text-ink-secondary">Line items</legend>
+            <div aria-hidden className="mb-1 flex gap-2 pe-10 text-sm text-ink-subtle">
+              <span className="flex-1">Description</span>
+              <span className="w-20">Qty</span>
+              <span className="w-28">Unit price</span>
+            </div>
             <div className="space-y-2">
               {lines.map((line, i) => (
                 <div key={i} className="flex items-center gap-2">

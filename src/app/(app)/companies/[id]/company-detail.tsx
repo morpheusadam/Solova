@@ -28,6 +28,7 @@ import { EmptyState } from "~/components/ui/empty-state";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { toast } from "~/components/ui/toast";
+import { branchMonthlyMinor, branchesLabel } from "~/lib/billing";
 import { api } from "~/trpc/react";
 
 const INVOICE_BADGE: Record<string, "success" | "warning" | "danger" | "neutral" | "info"> = {
@@ -121,18 +122,42 @@ export function CompanyDetail({ companyId }: { companyId: string }) {
               {(
                 [
                   ["Billing model", company.billingModel.replace(/_/g, " ").toLowerCase()],
-                  [
-                    "Default rate",
-                    company.defaultRateMinor ? (
-                      <MoneyText
-                        key="rate"
-                        minor={company.defaultRateMinor}
-                        currency={company.currencyCode}
-                      />
-                    ) : (
-                      "—"
-                    ),
-                  ],
+                  (company.billingModel === "PER_BRANCH"
+                    ? [
+                        "Monthly, per branch",
+                        company.defaultRateMinor && company.branchCount ? (
+                          <span key="branches">
+                            {branchesLabel(company.branchCount)} ×{" "}
+                            <MoneyText
+                              minor={company.defaultRateMinor}
+                              currency={company.currencyCode}
+                            />{" "}
+                            ={" "}
+                            <MoneyText
+                              className="font-semibold"
+                              minor={
+                                branchMonthlyMinor(company.defaultRateMinor, company.branchCount) ??
+                                0
+                              }
+                              currency={company.currencyCode}
+                            />
+                          </span>
+                        ) : (
+                          "—"
+                        ),
+                      ] as const
+                    : [
+                        "Default rate",
+                        company.defaultRateMinor ? (
+                          <MoneyText
+                            key="rate"
+                            minor={company.defaultRateMinor}
+                            currency={company.currencyCode}
+                          />
+                        ) : (
+                          "—"
+                        ),
+                      ] as const),
                   ["Email", company.email ?? "—"],
                   ["Phone", company.phone ?? "—"],
                   [
@@ -243,6 +268,12 @@ export function CompanyDetail({ companyId }: { companyId: string }) {
                         ) : (
                           "—"
                         )}
+                        {contract.pricePerBranchMinor != null && contract.branchCount ? (
+                          <span className="block text-sm font-normal text-ink-subtle">
+                            {branchesLabel(contract.branchCount)} ×{" "}
+                            <MoneyText minor={contract.pricePerBranchMinor} />
+                          </span>
+                        ) : null}
                       </dd>
                     </div>
                     <div>

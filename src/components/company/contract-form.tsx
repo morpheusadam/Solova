@@ -1,6 +1,7 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { type z } from "zod";
 
@@ -18,6 +19,7 @@ import {
 } from "~/components/ui/select";
 import { Textarea } from "~/components/ui/textarea";
 import { toast } from "~/components/ui/toast";
+import { branchMonthlyMinor, branchesLabel } from "~/lib/billing";
 import { minorUnitFactor } from "~/lib/money";
 import {
   contractBillingPeriods,
@@ -44,10 +46,11 @@ export function ContractFormDialog({
   onOpenChange: (open: boolean) => void;
   companyId: string;
   contract?:
-    | (Omit<FormValues, "valueMinor" | "monthlyAmountMinor"> & {
+    | (Omit<FormValues, "valueMinor" | "monthlyAmountMinor" | "pricePerBranchMinor"> & {
         id: string;
         valueMinor?: number | null;
         monthlyAmountMinor?: number | null;
+        pricePerBranchMinor?: number | null;
       })
     | null;
 }) {
@@ -65,7 +68,20 @@ export function ContractFormDialog({
   const create = api.contract.create.useMutation();
   const update = api.contract.update.useMutation();
 
-  async function onSubmit(values: FormValues) {
+  // Priced as one monthly amount, or per branch (price × branches).
+  const [pricing, setPricing] = useState<"FIXED" | "PER_BRANCH">(
+    contract?.pricePerBranchMinor != null ? "PER_BRANCH" : "FIXED",
+  );
+  const perBranch = pricing === "PER_BRANCH";
+  const branchTotal = branchMonthlyMinor(
+    form.watch("pricePerBranchMinor"),
+    form.watch("branchCount"),
+  );
+
+  async function onSubmit(raw: FormValues) {
+    const values: FormValues = perBranch
+      ? { ...raw, monthlyAmountMinor: branchTotal, billingPeriod: raw.billingPeriod ?? "MONTHLY" }
+      : { ...raw, pricePerBranchMinor: null, branchCount: null };
     try {
       if (contract) {
         await update.mutateAsync({ id: contract.id, data: values });
@@ -135,28 +151,113 @@ export function ContractFormDialog({
               })}
             />
           </Field>
-          <Field
-            id="monthlyAmountMinor"
-            label={`Monthly amount (${money.currency})`}
-            hint="How much you take from this company monthly."
-            error={errors.monthlyAmountMinor?.message}
-          >
-            <Input
-              id="monthlyAmountMinor"
-              type="number"
-              min={0}
-              step={factor === 1 ? 1 : 0.01}
-              defaultValue={
-                contract?.monthlyAmountMinor != null
-                  ? contract.monthlyAmountMinor / factor
-                  : undefined
-              }
-              {...form.register("monthlyAmountMinor", {
-                setValueAs: (v: string) =>
-                  v === "" || v == null ? null : Math.round(parseFloat(v) * factor),
-              })}
-            />
+          <Field id="pricing" label="How it's priced">
+            <Select
+              value={pricing}
+              onValueChange={(v) => {
+                setPricing(v as typeof pricing);
+                // Per-branch pricing is a monthly charge.
+                if (v === "PER_BRANCH" && !form.getValues("billingPeriod")) {
+                  form.setValue("billingPeriod", "MONTHLY");
+                }
+              }}
+            >
+              <SelectTrigger id="pricing">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="FIXED">Fixed monthly amount</SelectItem>
+                <SelectItem value="PER_BRANCH">Per branch</SelectItem>
+              </SelectContent>
+            </Select>
           </Field>
+
+          {perBranch ? (
+            <>
+              <Field
+                id="pricePerBranchMinor"
+                label={`Price per branch, per month (${money.currency})`}
+                required
+                error={errors.pricePerBranchMinor?.message}
+              >
+                <Input
+                  id="pricePerBranchMinor"
+                  type="number"
+                  min={0}
+                  step={factor === 1 ? 1 : 0.01}
+                  required
+                  defaultValue={
+                    contract?.pricePerBranchMinor != null
+                      ? contract.pricePerBranchMinor / factor
+                      : undefined
+                  }
+                  {...form.register("pricePerBranchMinor", {
+                    setValueAs: (v: string) =>
+                      v === "" || v == null ? null : Math.round(parseFloat(v) * factor),
+                  })}
+                />
+              </Field>
+              <Field
+                id="contractBranches"
+                label="Number of branches"
+                required
+                error={errors.branchCount?.message}
+              >
+                <Input
+                  id="contractBranches"
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  step={1}
+                  required
+                  defaultValue={contract?.branchCount ?? undefined}
+                  {...form.register("branchCount", {
+                    setValueAs: (v: string) => (v === "" || v == null ? null : Number(v)),
+                  })}
+                />
+              </Field>
+              <div className="sm:col-span-2" aria-live="polite">
+                <p className="text-sm text-ink-subtle">Monthly amount</p>
+                <p className="text-md text-ink-secondary">
+                  {branchTotal != null ? (
+                    <>
+                      {branchesLabel(form.watch("branchCount") ?? 0)} ×{" "}
+                      {money.format(form.watch("pricePerBranchMinor") ?? 0)} ={" "}
+                      <span className="text-lg font-semibold text-ink">
+                        {money.format(branchTotal)}
+                      </span>{" "}
+                      a month
+                    </>
+                  ) : (
+                    "Enter the price and the number of branches to see the monthly total."
+                  )}
+                </p>
+              </div>
+            </>
+          ) : (
+            <Field
+              id="monthlyAmountMinor"
+              label={`Monthly amount (${money.currency})`}
+              hint="How much you take from this company monthly."
+              error={errors.monthlyAmountMinor?.message}
+            >
+              <Input
+                id="monthlyAmountMinor"
+                type="number"
+                min={0}
+                step={factor === 1 ? 1 : 0.01}
+                defaultValue={
+                  contract?.monthlyAmountMinor != null
+                    ? contract.monthlyAmountMinor / factor
+                    : undefined
+                }
+                {...form.register("monthlyAmountMinor", {
+                  setValueAs: (v: string) =>
+                    v === "" || v == null ? null : Math.round(parseFloat(v) * factor),
+                })}
+              />
+            </Field>
+          )}
 
           <Field id="billingPeriod" label="Billing period">
             <Select
