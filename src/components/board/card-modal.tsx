@@ -290,7 +290,7 @@ export function CardModal({
                           className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-glass-subtle"
                         >
                           <div
-                            className="h-full rounded-full bg-primary transition-transform duration-[var(--duration-base)]"
+                            className="h-full rounded-full bg-data transition-transform duration-[var(--duration-base)]"
                             style={{
                               transform: `scaleX(${pct / 100})`,
                               transformOrigin: "left",

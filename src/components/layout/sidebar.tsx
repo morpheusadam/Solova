@@ -3,84 +3,108 @@
 import {
   Building2,
   Calculator,
+  Clock,
   Contact as ContactIcon,
   FolderKanban,
   LayoutDashboard,
   Settings,
   SquareKanban,
   StickyNote,
+  type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 import { cn } from "~/lib/utils";
-import { api } from "~/trpc/react";
 
-const NAV = [
-  { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { href: "/companies", label: "Companies", icon: Building2 },
-  { href: "/contacts", label: "Contacts", icon: ContactIcon },
-  { href: "/projects", label: "Projects", icon: FolderKanban },
-  { href: "/boards", label: "Boards", icon: SquareKanban },
-  { href: "/accounting", label: "Accounting", icon: Calculator },
-  { href: "/notes", label: "Notes", icon: StickyNote },
-  { href: "/settings", label: "Settings", icon: Settings },
-] as const;
+type NavItem = { href: string; label: string; icon: LucideIcon };
+
+const GROUPS: { label: string; items: NavItem[] }[] = [
+  {
+    label: "Workspace",
+    items: [
+      { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+      { href: "/boards", label: "Boards", icon: SquareKanban },
+      { href: "/projects", label: "Projects", icon: FolderKanban },
+      { href: "/notes", label: "Notes", icon: StickyNote },
+    ],
+  },
+  {
+    label: "Clients",
+    items: [
+      { href: "/companies", label: "Companies", icon: Building2 },
+      { href: "/contacts", label: "Contacts", icon: ContactIcon },
+    ],
+  },
+  {
+    label: "Finance",
+    items: [
+      { href: "/time", label: "Time", icon: Clock },
+      { href: "/accounting", label: "Accounting", icon: Calculator },
+    ],
+  },
+];
+
+const SETTINGS: NavItem = { href: "/settings", label: "Settings", icon: Settings };
+
+function NavLink({ item, pathname }: { item: NavItem; pathname: string }) {
+  const { href, label, icon: Icon } = item;
+  const active = pathname === href || pathname.startsWith(`${href}/`);
+  return (
+    <Link
+      href={href}
+      aria-current={active ? "page" : undefined}
+      className={cn(
+        "flex h-8 items-center gap-2.5 rounded-sm px-2.5 text-md text-ink-secondary transition-[background-color,color] duration-[var(--duration-fast)]",
+        "hover:bg-surface-hover hover:text-ink",
+        active && "bg-nav-active font-medium text-ink",
+      )}
+    >
+      <Icon aria-hidden className="size-4 shrink-0" strokeWidth={1.75} />
+      {label}
+    </Link>
+  );
+}
+
+/** The workspace name, set as type. MexCode has no logo mark by choice. */
+export function Wordmark({ className }: { className?: string }) {
+  return (
+    <span className={cn("text-lg font-semibold tracking-[-0.02em] text-ink", className)}>
+      MexCode
+    </span>
+  );
+}
 
 export function Sidebar() {
   const pathname = usePathname();
-  const { data: settings } = api.settings.get.useQuery(undefined, {
-    staleTime: 5 * 60_000,
-  });
 
   return (
     <nav
       aria-label="Primary"
-      className="glass-sidebar fixed inset-y-0 start-0 z-[300] hidden w-60 flex-col border-y-0 border-s-0 p-3 md:flex"
+      className="glass-sidebar fixed inset-y-0 start-0 z-[300] hidden w-60 flex-col border-y-0 border-s-0 md:flex"
     >
-      <Link
-        href="/dashboard"
-        className="mb-6 flex items-center gap-2.5 rounded-sm px-2 py-1.5"
-      >
-        {settings?.appLogoUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={settings.appLogoUrl}
-            alt="Workspace logo"
-            className="size-8 rounded-sm object-contain"
-          />
-        ) : (
-          <span
-            aria-hidden
-            className="flex size-8 items-center justify-center rounded-sm bg-primary text-lg font-bold text-ink-onbrand"
-          >
-            F
-          </span>
-        )}
-        <span className="text-lg font-semibold text-ink">Solova</span>
+      <Link href="/dashboard" className="flex h-14 shrink-0 items-center px-5">
+        <Wordmark />
       </Link>
 
-      <ul className="flex flex-col gap-0.5">
-        {NAV.map(({ href, label, icon: Icon }) => {
-          const active = pathname === href || pathname.startsWith(`${href}/`);
-          return (
-            <li key={href}>
-              <Link
-                href={href}
-                aria-current={active ? "page" : undefined}
-                className={cn(
-                  "flex items-center gap-2.5 rounded-sm px-3 py-2 text-md font-medium text-ink-secondary transition-[background-color,color] duration-[var(--duration-fast)]",
-                  "hover:bg-surface-hover hover:text-ink",
-                  active && "bg-surface-selected font-semibold text-ink",
-                )}
-              >
-                <Icon aria-hidden className="size-4.5 shrink-0" />
-                {label}
-              </Link>
-            </li>
-          );
-        })}
-      </ul>
+      <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-3 pt-3 pb-3">
+        {GROUPS.map((group) => (
+          <div key={group.label}>
+            <p className="mb-1 px-2.5 text-sm text-ink-subtle">{group.label}</p>
+            <ul className="flex flex-col gap-0.5">
+              {group.items.map((item) => (
+                <li key={item.href}>
+                  <NavLink item={item} pathname={pathname} />
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+
+        <div className="mt-auto">
+          <NavLink item={SETTINGS} pathname={pathname} />
+        </div>
+      </div>
     </nav>
   );
 }

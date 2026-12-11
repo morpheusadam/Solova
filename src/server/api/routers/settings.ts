@@ -1,6 +1,8 @@
+import { TRPCError } from "@trpc/server";
+import argon2 from "argon2";
 import { z } from "zod";
 
-import { settingsInput } from "~/schemas/settings";
+import { changePasswordInput, settingsInput } from "~/schemas/settings";
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 
 export const settingsRouter = createTRPCRouter({
@@ -109,6 +111,30 @@ export const settingsRouter = createTRPCRouter({
       },
     };
   }),
+
+  /** Signed-in user's account (for the Settings → Account panel). */
+  account: protectedProcedure.query(async ({ ctx }) => {
+    const user = await ctx.db.user.findUnique({
+      where: { id: ctx.session.user.id },
+      select: { email: true, displayName: true },
+    });
+    if (!user) throw new TRPCError({ code: "NOT_FOUND" });
+    return user;
+  }),
+
+  changePassword: protectedProcedure
+    .input(changePasswordInput)
+    .mutation(async ({ ctx, input }) => {
+      const user = await ctx.db.user.findUnique({ where: { id: ctx.session.user.id } });
+      if (!user || !(await argon2.verify(user.passwordHash, input.currentPassword))) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Current password is incorrect." });
+      }
+      await ctx.db.user.update({
+        where: { id: user.id },
+        data: { passwordHash: await argon2.hash(input.newPassword) },
+      });
+      return { ok: true as const };
+    }),
 
   // ── automation rules management (Phase 9 surface lives in Settings) ──────
   automationRules: protectedProcedure.query(({ ctx }) =>

@@ -2,7 +2,7 @@
 
 import { Download, Plus, X } from "lucide-react";
 import { useTheme } from "next-themes";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { BackgroundPicker } from "~/components/shared/background-picker";
 import { Field } from "~/components/shared/field";
@@ -51,8 +51,6 @@ export function SettingsView() {
 
   const [palette, setPalette] = useState<string[]>([]);
   const [newColor, setNewColor] = useState("#0079BF");
-  const [uploadingLogo, setUploadingLogo] = useState(false);
-  const logoInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (settings) setPalette(settings.labelPalette as string[]);
@@ -69,7 +67,7 @@ export function SettingsView() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `solova-export-${payload.exportedAt.slice(0, 10)}.json`;
+      a.download = `mexcode-export-${payload.exportedAt.slice(0, 10)}.json`;
       a.click();
       URL.revokeObjectURL(url);
       toast.success("Export downloaded");
@@ -82,13 +80,13 @@ export function SettingsView() {
     <>
       <PageHeader
         title="Settings"
-        description="Workspace preferences, label palette, automation and backups."
+        description="Company details, your account, appearance, automation and backups."
       />
 
       <div className="grid gap-4 lg:grid-cols-2">
         {/* profile & locale */}
-        <section className="glass-card p-5" aria-label="Profile and locale">
-          <h3 className="mb-4 font-semibold text-ink">Profile &amp; locale</h3>
+        <section className="glass-card p-5" aria-label="Company and locale">
+          <h3 className="mb-4 font-semibold text-ink">Company &amp; locale</h3>
           <form
             className="grid gap-4 sm:grid-cols-2"
             onSubmit={(e) => {
@@ -105,14 +103,14 @@ export function SettingsView() {
               });
             }}
           >
-            <Field id="freelancerName" label="Your name">
+            <Field id="freelancerName" label="Company name">
               <Input
                 id="freelancerName"
                 name="freelancerName"
                 defaultValue={settings.freelancerName}
               />
             </Field>
-            <Field id="freelancerEmail" label="Email">
+            <Field id="freelancerEmail" label="Company email">
               <Input
                 id="freelancerEmail"
                 name="freelancerEmail"
@@ -148,72 +146,11 @@ export function SettingsView() {
           </form>
         </section>
 
+        <AccountPanel />
+
         {/* appearance + palette */}
         <section className="glass-card p-5" aria-label="Appearance">
           <h3 className="mb-4 font-semibold text-ink">Appearance</h3>
-
-          <div className="mb-4">
-            <p className="mb-1.5 text-sm font-medium text-ink-secondary">App logo</p>
-            <div className="flex items-center gap-3">
-              {settings.appLogoUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={settings.appLogoUrl}
-                  alt="App logo"
-                  className="size-12 rounded-sm border border-line-glass object-contain"
-                />
-              ) : (
-                <span className="flex size-12 items-center justify-center rounded-sm bg-primary text-xl font-bold text-ink-onbrand">
-                  F
-                </span>
-              )}
-              <div className="flex gap-2">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  loading={uploadingLogo}
-                  onClick={() => logoInputRef.current?.click()}
-                >
-                  Upload logo
-                </Button>
-                {settings.appLogoUrl ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => update.mutate({ appLogoUrl: null })}
-                  >
-                    Remove
-                  </Button>
-                ) : null}
-              </div>
-              <input
-                ref={logoInputRef}
-                type="file"
-                accept="image/*"
-                className="sr-only"
-                aria-label="Upload app logo"
-                onChange={async (e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = "";
-                  if (!file) return;
-                  setUploadingLogo(true);
-                  try {
-                    const body = new FormData();
-                    body.append("file", file);
-                    const res = await fetch("/api/uploads", { method: "POST", body });
-                    if (!res.ok) throw new Error("Upload failed");
-                    const json = (await res.json()) as { url: string };
-                    await update.mutateAsync({ appLogoUrl: json.url });
-                    toast.success("Logo updated");
-                  } catch (err) {
-                    toast.error(err instanceof Error ? err.message : "Upload failed");
-                  } finally {
-                    setUploadingLogo(false);
-                  }
-                }}
-              />
-            </div>
-          </div>
 
           <Field id="theme" label="Theme">
             <Select
@@ -378,8 +315,8 @@ export function SettingsView() {
         <section className="glass-card p-5" aria-label="Backup and export">
           <h3 className="mb-1 font-semibold text-ink">Backup &amp; export</h3>
           <p className="mb-4 text-sm text-ink-subtle">
-            Downloads every table as one JSON file. The server also runs a
-            nightly <code className="font-mono">pg_dump</code> (see README).
+            Downloads every table as one JSON file. Database backups are
+            managed on the Postgres service in Railway.
           </p>
           <Button onClick={download} loading={exportAll.isPending}>
             <Download aria-hidden />
@@ -388,5 +325,89 @@ export function SettingsView() {
         </section>
       </div>
     </>
+  );
+}
+
+function AccountPanel() {
+  const { data: account } = api.settings.account.useQuery();
+  const [error, setError] = useState<string | null>(null);
+  const changePassword = api.settings.changePassword.useMutation({
+    onSuccess: () => {
+      setError(null);
+      toast.success("Password changed");
+    },
+    onError: (e) => {
+      const fieldError = e.data?.zodError?.fieldErrors;
+      const first = fieldError ? Object.values(fieldError).flat()[0] : undefined;
+      setError(first ?? e.message);
+    },
+  });
+
+  return (
+    <section className="glass-card p-5" aria-label="Account">
+      <h3 className="mb-1 font-semibold text-ink">Account</h3>
+      <p className="mb-4 text-sm text-ink-subtle">
+        Signed in as <span className="font-medium text-ink">{account?.email ?? "…"}</span>
+      </p>
+      <form
+        className="grid gap-4 sm:grid-cols-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const form = e.currentTarget;
+          const data = new FormData(form);
+          const newPassword = String(data.get("newPassword"));
+          if (newPassword !== String(data.get("confirmPassword"))) {
+            setError("The new passwords do not match.");
+            return;
+          }
+          changePassword.mutate(
+            { currentPassword: String(data.get("currentPassword")), newPassword },
+            { onSuccess: () => form.reset() },
+          );
+        }}
+      >
+        <div className="sm:col-span-2">
+          <Field id="currentPassword" label="Current password">
+            <Input
+              id="currentPassword"
+              name="currentPassword"
+              type="password"
+              autoComplete="current-password"
+              required
+            />
+          </Field>
+        </div>
+        <Field id="newPassword" label="New password" hint="At least 10 characters">
+          <Input
+            id="newPassword"
+            name="newPassword"
+            type="password"
+            autoComplete="new-password"
+            minLength={10}
+            required
+          />
+        </Field>
+        <Field id="confirmPassword" label="Confirm new password">
+          <Input
+            id="confirmPassword"
+            name="confirmPassword"
+            type="password"
+            autoComplete="new-password"
+            minLength={10}
+            required
+          />
+        </Field>
+        {error ? (
+          <p role="alert" className="text-sm text-ink-danger sm:col-span-2">
+            {error}
+          </p>
+        ) : null}
+        <div className="sm:col-span-2">
+          <Button type="submit" loading={changePassword.isPending}>
+            Change password
+          </Button>
+        </div>
+      </form>
+    </section>
   );
 }

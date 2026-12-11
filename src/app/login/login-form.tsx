@@ -35,7 +35,7 @@ export function LoginForm() {
     <form onSubmit={onSubmit} className="space-y-4">
       <div>
         <Label htmlFor="email" required>
-          Username or email
+          Username
         </Label>
         <Input
           id="email"
@@ -43,7 +43,6 @@ export function LoginForm() {
           type="text"
           autoComplete="username"
           required
-          placeholder="username"
         />
       </div>
       <div>
@@ -56,15 +55,14 @@ export function LoginForm() {
           type="password"
           autoComplete="current-password"
           required
-          placeholder="••••••••"
         />
       </div>
       {error ? (
-        <p role="alert" className="rounded-sm bg-status-danger px-3 py-2 text-md text-ink">
+        <p role="alert" className="rounded-md bg-status-danger px-3 py-2 text-md text-ink">
           {error}
         </p>
       ) : null}
-      <Button type="submit" className="w-full" loading={pending}>
+      <Button type="submit" size="lg" className="mt-2 w-full" loading={pending}>
         Sign in
       </Button>
     </form>

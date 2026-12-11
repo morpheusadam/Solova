@@ -15,6 +15,7 @@ import {
   DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
 import { signOutAction } from "~/components/layout/actions";
+import { Wordmark } from "~/components/layout/sidebar";
 import { TimerWidget } from "~/components/time/timer-widget";
 
 function ThemeToggle() {
@@ -46,14 +47,8 @@ export function Topbar({
   return (
     <header className="glass-sidebar sticky top-0 z-[200] flex h-14 items-center justify-between gap-3 border-x-0 border-t-0 ps-4 pe-3 md:ms-60">
       {/* mobile brand (sidebar hidden below md) */}
-      <Link href="/dashboard" className="flex items-center gap-2 md:hidden">
-        <span
-          aria-hidden
-          className="flex size-7 items-center justify-center rounded-sm bg-primary text-md font-bold text-ink-onbrand"
-        >
-          F
-        </span>
-        <span className="font-semibold text-ink">Solova</span>
+      <Link href="/dashboard" className="flex items-center md:hidden">
+        <Wordmark className="text-md" />
       </Link>
       <div className="hidden md:block" />
 

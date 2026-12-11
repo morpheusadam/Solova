@@ -37,8 +37,8 @@ export function MobileNav() {
             href={href}
             aria-current={active ? "page" : undefined}
             className={cn(
-              "flex min-h-12 flex-1 flex-col items-center justify-center gap-0.5 py-1.5 text-xs font-medium text-ink-secondary",
-              active && "text-ink-link",
+              "flex min-h-12 flex-1 flex-col items-center justify-center gap-0.5 py-1.5 text-xs font-medium text-ink-subtle",
+              active && "text-ink",
             )}
           >
             <Icon aria-hidden className="size-5" />

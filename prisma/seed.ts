@@ -32,7 +32,7 @@ function lcg(seed: number) {
 }
 
 async function main() {
-  const adminEmail = process.env.ADMIN_EMAIL ?? "morpheusadam95";
+  const adminEmail = process.env.ADMIN_EMAIL ?? "admin";
   const adminPassword = process.env.ADMIN_PASSWORD ?? "change-me-please";
 
   // ── identity ──────────────────────────────────────────────────────────────

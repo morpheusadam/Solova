@@ -19,3 +19,13 @@ export const settingsInput = z.object({
 });
 
 export type SettingsInput = z.infer<typeof settingsInput>;
+
+export const changePasswordInput = z
+  .object({
+    currentPassword: z.string().min(1, "Enter your current password"),
+    newPassword: z.string().min(10, "Use at least 10 characters").max(200),
+  })
+  .refine((v) => v.newPassword !== v.currentPassword, {
+    message: "The new password must be different",
+    path: ["newPassword"],
+  });

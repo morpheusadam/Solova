@@ -1,13 +1,6 @@
 "use client";
 
 import {
-  Building2,
-  Clock,
-  FolderKanban,
-  ListTodo,
-  Receipt,
-} from "lucide-react";
-import {
   Bar,
   BarChart,
   Cell,
@@ -20,14 +13,17 @@ import {
   YAxis,
 } from "recharts";
 
+import { CHART_TOOLTIP } from "~/lib/chart-theme";
 import { Heatmap } from "~/components/dashboard/heatmap";
 import { MoneyText, useMoney } from "~/components/shared/money";
 import { PageHeader } from "~/components/shared/page-header";
 import { Badge } from "~/components/ui/badge";
 import { Skeleton } from "~/components/ui/skeleton";
+import { cn } from "~/lib/utils";
 import { api } from "~/trpc/react";
 
-const DONUT_COLORS = ["#0079BF", "#61BD4F"];
+const DONUT_COLORS = ["var(--accent)", "var(--border-strong)"];
+
 
 const BILLING_SHORT: Record<string, string> = {
   MONTHLY_RETAINER: "retainer",
@@ -47,28 +43,34 @@ export function DashboardView() {
     <>
       <PageHeader title="Dashboard" description="Your work and money at a glance." />
 
-      {/* quick tiles (spec §6.4) */}
-      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
+      {/* at a glance: one container split by 1px lines, label over figure */}
+      <section
+        aria-label="At a glance"
+        className="mb-4 grid grid-cols-2 gap-px overflow-hidden rounded-lg bg-line lg:grid-cols-5"
+      >
         {(
           [
-            [Building2, "Active companies", quick?.activeCompanies],
-            [FolderKanban, "Active projects", quick?.activeProjects],
-            [ListTodo, "Open tasks", quick?.openTasks],
-            [Receipt, "Unpaid invoices", quick?.unpaidInvoices],
-            [Clock, "Hours this month", income?.hoursThisMonth],
+            ["Active companies", quick?.activeCompanies],
+            ["Active projects", quick?.activeProjects],
+            ["Open tasks", quick?.openTasks],
+            ["Unpaid invoices", quick?.unpaidInvoices],
+            ["Hours this month", income?.hoursThisMonth],
           ] as const
-        ).map(([Icon, label, value]) => (
-          <div key={label} className="glass-card flex items-center gap-3 p-4">
-            <Icon aria-hidden className="size-5 shrink-0 text-icon-brand" />
-            <div>
-              <p className="text-2xl leading-tight font-semibold text-ink">
-                {value ?? "—"}
-              </p>
-              <p className="text-sm text-ink-subtle">{label}</p>
-            </div>
+        ).map(([label, value], i, all) => (
+          <div
+            key={label}
+            className={cn(
+              "bg-surface-glass px-5 py-4",
+              i === all.length - 1 && all.length % 2 === 1 && "col-span-2 lg:col-span-1",
+            )}
+          >
+            <p className="text-sm text-ink-subtle">{label}</p>
+            <p className="mt-1 text-2xl leading-tight font-semibold text-ink tabular-nums">
+              {value ?? "—"}
+            </p>
           </div>
         ))}
-      </div>
+      </section>
 
       {/* heatmap (spec §6.1) */}
       <section aria-label="Activity heatmap" className="glass-card mb-4 p-4">
@@ -101,7 +103,7 @@ export function DashboardView() {
                   <Cell fill={DONUT_COLORS[0]} />
                   <Cell fill={DONUT_COLORS[1]} />
                 </Pie>
-                <Tooltip />
+                <Tooltip {...CHART_TOOLTIP} />
                 <Legend />
               </PieChart>
             </ResponsiveContainer>
@@ -121,8 +123,8 @@ export function DashboardView() {
                   stroke="var(--fg-subtle)"
                   tick={{ fontSize: 11 }}
                 />
-                <Tooltip cursor={{ fill: "var(--surface-selected)" }} />
-                <Bar dataKey="count" fill="#0079BF" radius={[0, 4, 4, 0]} />
+                <Tooltip {...CHART_TOOLTIP} cursor={{ fill: "var(--surface-hover)" }} />
+                <Bar dataKey="count" fill="var(--accent)" radius={[0, 4, 4, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -144,7 +146,7 @@ export function DashboardView() {
                     stroke="var(--fg-subtle)"
                     tick={{ fontSize: 11 }}
                   />
-                  <Tooltip cursor={{ fill: "var(--surface-selected)" }} />
+                  <Tooltip {...CHART_TOOLTIP} cursor={{ fill: "var(--surface-hover)" }} />
                   <Bar dataKey="count" radius={[0, 4, 4, 0]}>
                     {stats.byLabel.map((entry, i) => (
                       <Cell key={i} fill={entry.color} />
@@ -215,10 +217,11 @@ export function DashboardView() {
                   width={72}
                 />
                 <Tooltip
+                  {...CHART_TOOLTIP}
                   formatter={(value) => money.format(Number(value))}
-                  cursor={{ fill: "var(--surface-selected)" }}
+                  cursor={{ fill: "var(--surface-hover)" }}
                 />
-                <Bar dataKey="totalMinor" name="Received" fill="#61BD4F" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="totalMinor" name="Received" fill="var(--accent)" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>

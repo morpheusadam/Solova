@@ -13,7 +13,7 @@ export const Checkbox = React.forwardRef<
   <CheckboxPrimitive.Root
     ref={ref}
     className={cn(
-      "flex size-4.5 shrink-0 cursor-pointer items-center justify-center rounded-xs border border-line-strong bg-surface-glass",
+      "flex size-4.5 shrink-0 cursor-pointer items-center justify-center rounded-xs border border-line-strong bg-surface-raised",
       "data-[state=checked]:border-primary data-[state=checked]:bg-primary",
       "disabled:cursor-not-allowed disabled:opacity-40",
       className,
@@ -21,7 +21,7 @@ export const Checkbox = React.forwardRef<
     {...props}
   >
     <CheckboxPrimitive.Indicator>
-      <Check aria-hidden className="size-3.5 text-ink-onbrand" strokeWidth={3} />
+      <Check aria-hidden className="size-3.5 text-ink-onprimary" strokeWidth={3} />
     </CheckboxPrimitive.Indicator>
   </CheckboxPrimitive.Root>
 ));

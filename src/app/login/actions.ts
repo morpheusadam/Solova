@@ -13,7 +13,7 @@ export async function signInAction(
     return { ok: true };
   } catch (error) {
     if (error instanceof AuthError) {
-      return { ok: false, error: "Invalid email or password. Please try again." };
+      return { ok: false, error: "That username and password don't match. Please try again." };
     }
     throw error;
   }

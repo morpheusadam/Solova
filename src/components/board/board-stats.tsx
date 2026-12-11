@@ -13,10 +13,11 @@ import {
   YAxis,
 } from "recharts";
 
+import { CHART_TOOLTIP } from "~/lib/chart-theme";
 import { Skeleton } from "~/components/ui/skeleton";
 import { api } from "~/trpc/react";
 
-const DONUT_COLORS = ["#0079BF", "#61BD4F"];
+const DONUT_COLORS = ["var(--accent)", "var(--border-strong)"];
 
 /** Per-board mini dashboard (spec §5 Dashboard view). */
 export function BoardStats({ boardId }: { boardId: string }) {
@@ -56,7 +57,7 @@ export function BoardStats({ boardId }: { boardId: string }) {
                   <Cell key={i} fill={DONUT_COLORS[i % DONUT_COLORS.length]} />
                 ))}
               </Pie>
-              <Tooltip />
+              <Tooltip {...CHART_TOOLTIP} />
               <Legend />
             </PieChart>
           </ResponsiveContainer>
@@ -95,8 +96,8 @@ export function BoardStats({ boardId }: { boardId: string }) {
                 stroke="var(--fg-subtle)"
                 tick={{ fontSize: 12 }}
               />
-              <Tooltip cursor={{ fill: "var(--surface-selected)" }} />
-              <Bar dataKey="count" fill="#0079BF" radius={[0, 4, 4, 0]} />
+              <Tooltip {...CHART_TOOLTIP} cursor={{ fill: "var(--surface-hover)" }} />
+              <Bar dataKey="count" fill="var(--accent)" radius={[0, 4, 4, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </div>
@@ -118,7 +119,7 @@ export function BoardStats({ boardId }: { boardId: string }) {
                   stroke="var(--fg-subtle)"
                   tick={{ fontSize: 12 }}
                 />
-                <Tooltip cursor={{ fill: "var(--surface-selected)" }} />
+                <Tooltip {...CHART_TOOLTIP} cursor={{ fill: "var(--surface-hover)" }} />
                 <Bar dataKey="count" radius={[0, 4, 4, 0]}>
                   {stats.byLabel.map((entry, i) => (
                     <Cell key={i} fill={entry.color} />
