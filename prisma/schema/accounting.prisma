@@ -39,9 +39,10 @@ model Account {
   createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  journalLines JournalLine[]
-  expenses     Expense[]
-  products     Product[]
+  journalLines      JournalLine[]
+  expenses          Expense[]
+  recurringExpenses RecurringExpense[]
+  products          Product[]
 
   @@index([type])
   @@map("accounts")
@@ -105,32 +106,69 @@ enum InvoiceStatus {
 }
 
 model Invoice {
-  id            String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  companyId     String        @map("company_id") @db.Uuid
-  company       Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  contractId    String?       @map("contract_id") @db.Uuid
-  contract      Contract?     @relation(fields: [contractId], references: [id], onDelete: SetNull)
-  projectId     String?       @map("project_id") @db.Uuid
-  project       Project?      @relation(fields: [projectId], references: [id], onDelete: SetNull)
-  invoiceNumber String        @unique @map("invoice_number")
-  issueDate     DateTime      @map("issue_date") @db.Date
-  dueDate       DateTime?     @map("due_date") @db.Date
-  status        InvoiceStatus @default(DRAFT)
-  subtotalMinor BigInt        @default(0) @map("subtotal_minor")
-  taxMinor      BigInt        @default(0) @map("tax_minor")
-  totalMinor    BigInt        @default(0) @map("total_minor")
-  currencyCode  String        @map("currency_code") @db.Char(3)
+  id            String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId     String            @map("company_id") @db.Uuid
+  company       Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  contactId     String?           @map("contact_id") @db.Uuid
+  contact       Contact?          @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  contractId    String?           @map("contract_id") @db.Uuid
+  contract      Contract?         @relation(fields: [contractId], references: [id], onDelete: SetNull)
+  projectId     String?           @map("project_id") @db.Uuid
+  project       Project?          @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  /// The accepted quotation this invoice was generated from.
+  quotationId   String?           @map("quotation_id") @db.Uuid
+  quotation     Quotation?        @relation(fields: [quotationId], references: [id], onDelete: SetNull)
+  invoiceNumber String            @unique @map("invoice_number")
+  issueDate     DateTime          @map("issue_date") @db.Date
+  dueDate       DateTime?         @map("due_date") @db.Date
+  status        InvoiceStatus     @default(DRAFT)
+  title         String?
+  subtitle      String?
+  subject       String?
+  language      DocLanguage       @default(EN)
+  taxEnabled    Boolean           @default(true) @map("tax_enabled")
+  subtotalMinor BigInt            @default(0) @map("subtotal_minor")
+  discountMinor BigInt            @default(0) @map("discount_minor")
+  taxMinor      BigInt            @default(0) @map("tax_minor")
+  totalMinor    BigInt            @default(0) @map("total_minor")
+  currencyCode  String            @map("currency_code") @db.Char(3)
   notes         String?
-  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt     DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  terms         String?
+  footerNote    String?           @map("footer_note")
+  internalNotes String?           @map("internal_notes")
+  translations  Json              @default("{}")
+  templateId    String?           @map("template_id") @db.Uuid
+  template      DocumentTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
+  sections InvoiceSection[]
   lines    InvoiceLine[]
   payments Payment[]
 
   @@index([companyId])
   @@index([status])
   @@index([issueDate])
+  @@index([quotationId])
   @@map("invoices")
+}
+
+/// Same structure as a quotation section (see sales.prisma).
+model InvoiceSection {
+  id           String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  invoiceId    String         @map("invoice_id") @db.Uuid
+  invoice      Invoice        @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  position     Int            @default(0)
+  kind         DocSectionKind @default(STANDARD)
+  title        String?
+  description  String?
+  optionRule   OptionRule     @default(ANY) @map("option_rule")
+  translations Json           @default("{}")
+
+  lines InvoiceLine[]
+
+  @@index([invoiceId])
+  @@map("invoice_sections")
 }
 
 enum InvoiceLineSource {
@@ -147,15 +185,33 @@ model InvoiceLine {
   id             String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   invoiceId      String             @map("invoice_id") @db.Uuid
   invoice        Invoice            @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  sectionId      String             @map("section_id") @db.Uuid
+  section        InvoiceSection     @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  position       Int                @default(0)
   description    String
-  quantity       Decimal            @default(1) @db.Decimal(12, 2)
+  details        String?
+  unit           String?
+  quantity       Decimal            @default(1) @db.Decimal(12, 3)
   unitPriceMinor BigInt             @map("unit_price_minor")
+  discountPct    Decimal            @default(0) @map("discount_pct") @db.Decimal(5, 2)
+  cycle          BillingCycle       @default(ONE_TIME)
+  intervalCount  Int                @default(1) @map("interval_count")
+  startDate      DateTime?          @map("start_date") @db.Date
+  endDate        DateTime?          @map("end_date") @db.Date
+  periodText     String?            @map("period_text")
+  isIncluded     Boolean            @default(false) @map("is_included")
+  taxEnabled     Boolean            @default(false) @map("tax_enabled")
+  taxRatePct     Decimal            @default(0) @map("tax_rate_pct") @db.Decimal(5, 2)
+  /// Net of discount, before tax.
   amountMinor    BigInt             @map("amount_minor")
+  taxMinor       BigInt             @default(0) @map("tax_minor")
+  translations   Json               @default("{}")
   sourceType     InvoiceLineSource? @map("source_type")
   sourceId       String?            @map("source_id") @db.Uuid
   createdAt      DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
 
   @@index([invoiceId])
+  @@index([sectionId])
   @@map("invoice_lines")
 }
 
@@ -189,20 +245,84 @@ model Payment {
 }
 
 model Expense {
-  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  companyId         String?  @map("company_id") @db.Uuid
-  company           Company? @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  categoryAccountId String   @map("category_account_id") @db.Uuid
-  categoryAccount   Account  @relation(fields: [categoryAccountId], references: [id], onDelete: Restrict)
-  description       String
-  amountMinor       BigInt   @map("amount_minor")
-  spentAt           DateTime @map("spent_at") @db.Date
-  billable          Boolean  @default(false)
-  receiptUrl        String?  @map("receipt_url")
-  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  id                 String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId          String?           @map("company_id") @db.Uuid
+  company            Company?          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  categoryAccountId  String            @map("category_account_id") @db.Uuid
+  categoryAccount    Account           @relation(fields: [categoryAccountId], references: [id], onDelete: Restrict)
+  description        String
+  vendor             String?
+  /// Net amount (before KDV). The ledger is credited net + tax.
+  amountMinor        BigInt            @map("amount_minor")
+  taxEnabled         Boolean           @default(false) @map("tax_enabled")
+  taxRatePct         Decimal           @default(0) @map("tax_rate_pct") @db.Decimal(5, 2)
+  taxMinor           BigInt            @default(0) @map("tax_minor")
+  method             PaymentMethod     @default(BANK)
+  spentAt            DateTime          @map("spent_at") @db.Date
+  billable           Boolean           @default(false)
+  receiptUrl         String?           @map("receipt_url")
+  notes              String?
+  /// Set when the expense was generated by a recurring plan.
+  recurringExpenseId String?           @map("recurring_expense_id") @db.Uuid
+  recurringExpense   RecurringExpense? @relation(fields: [recurringExpenseId], references: [id], onDelete: SetNull)
+  /// The plan's billing date this expense stands for (one per date per plan).
+  occurrenceDate     DateTime?         @map("occurrence_date") @db.Date
+  /// Voided expenses keep their row (so a plan does not regenerate them) but
+  /// their ledger entry is reversed.
+  voidedAt           DateTime?         @map("voided_at") @db.Timestamptz(6)
+  createdAt          DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
+  @@unique([recurringExpenseId, occurrenceDate])
   @@index([companyId])
   @@index([spentAt])
   @@index([categoryAccountId])
   @@map("expenses")
+}
+
+/// A subscription or other repeating cost (hosting, software, rent…). Due
+/// expenses are generated from it automatically; its price can change over
+/// time through RecurringExpenseRate rows.
+model RecurringExpense {
+  id                String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name              String
+  vendor            String?
+  categoryAccountId String        @map("category_account_id") @db.Uuid
+  categoryAccount   Account       @relation(fields: [categoryAccountId], references: [id], onDelete: Restrict)
+  companyId         String?       @map("company_id") @db.Uuid
+  company           Company?      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  /// WEEKLY, MONTHLY, QUARTERLY, SEMI_ANNUAL, YEARLY or EVERY_N_MONTHS.
+  cycle             BillingCycle  @default(MONTHLY)
+  intervalCount     Int           @default(1) @map("interval_count")
+  /// First billing date; later dates follow the cycle from here.
+  startDate         DateTime      @map("start_date") @db.Date
+  endDate           DateTime?     @map("end_date") @db.Date
+  method            PaymentMethod @default(BANK)
+  taxEnabled        Boolean       @default(false) @map("tax_enabled")
+  taxRatePct        Decimal       @default(0) @map("tax_rate_pct") @db.Decimal(5, 2)
+  isActive          Boolean       @default(true) @map("is_active")
+  notes             String?
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  rates    RecurringExpenseRate[]
+  expenses Expense[]
+
+  @@index([isActive])
+  @@map("recurring_expenses")
+}
+
+/// Price history of a recurring expense: the amount applies to every billing
+/// date on or after effective_from, until the next rate.
+model RecurringExpenseRate {
+  id                 String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  recurringExpenseId String           @map("recurring_expense_id") @db.Uuid
+  recurringExpense   RecurringExpense @relation(fields: [recurringExpenseId], references: [id], onDelete: Cascade)
+  effectiveFrom      DateTime         @map("effective_from") @db.Date
+  amountMinor        BigInt           @map("amount_minor")
+  note               String?
+  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([recurringExpenseId, effectiveFrom])
+  @@map("recurring_expense_rates")
 }

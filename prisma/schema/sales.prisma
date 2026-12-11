@@ -1,0 +1,198 @@
+// ── Module: sales ── quotations and the printable-document layer they share
+// with invoices and contracts.
+//
+// A quotation is a client-facing offer made of sections (the priced scope,
+// recurring charges, optional extras) holding detailed lines. Each line has
+// its own billing cycle (one-time, monthly, yearly, every N months, on
+// demand…), an optional discount and its own KDV (VAT) rate, and can be shown
+// as "Included" instead of priced. Accepting a quotation creates a draft
+// invoice with the same structure (see accounting.prisma).
+//
+// Free text on documents, sections and lines can carry translations
+// ({ "tr": { "description": "…" }, "ar": { … } }) so one document prints in
+// English, Turkish or Arabic.
+//
+// Document templates are HTML + CSS with Handlebars placeholders, edited in the
+// document designer. Money is BIGINT minor units, as everywhere else.
+
+enum DocLanguage {
+  EN
+  TR
+  AR
+
+  @@map("doc_language")
+}
+
+enum DocumentKind {
+  QUOTATION
+  INVOICE
+  CONTRACT
+
+  @@map("document_kind")
+}
+
+enum QuotationStatus {
+  DRAFT
+  SENT
+  ACCEPTED
+  REJECTED
+  EXPIRED
+
+  @@map("quotation_status")
+}
+
+/// How often a line is charged. EVERY_N_MONTHS uses the line's interval_count.
+enum BillingCycle {
+  ONE_TIME
+  DAILY
+  WEEKLY
+  MONTHLY
+  QUARTERLY
+  SEMI_ANNUAL
+  YEARLY
+  EVERY_N_MONTHS
+  ON_DEMAND
+
+  @@map("billing_cycle")
+}
+
+/// STANDARD lines add up to the document total; RECURRING lines are listed
+/// with their cycle but not totalled; OPTIONAL lines are extras the client
+/// may pick (see OptionRule).
+enum DocSectionKind {
+  STANDARD
+  RECURRING
+  OPTIONAL
+
+  @@map("doc_section_kind")
+}
+
+/// For optional sections: ANY = pick any combination; ONE = at most one.
+enum OptionRule {
+  ANY
+  ONE
+
+  @@map("option_rule")
+}
+
+model Quotation {
+  id            String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  number        String            @unique
+  companyId     String            @map("company_id") @db.Uuid
+  company       Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  contactId     String?           @map("contact_id") @db.Uuid
+  contact       Contact?          @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  projectId     String?           @map("project_id") @db.Uuid
+  project       Project?          @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  /// Heading override; null prints the translated "Quotation".
+  title         String?
+  /// Line under the heading, e.g. "Option 1: one-time payment with one-year warranty".
+  subtitle      String?
+  subject       String?
+  issueDate     DateTime          @map("issue_date") @db.Date
+  validUntil    DateTime?         @map("valid_until") @db.Date
+  currencyCode  String            @map("currency_code") @db.Char(3)
+  language      DocLanguage       @default(EN)
+  status        QuotationStatus   @default(DRAFT)
+  /// Master KDV switch; when off no line is taxed whatever its own setting.
+  taxEnabled    Boolean           @default(true) @map("tax_enabled")
+  subtotalMinor BigInt            @default(0) @map("subtotal_minor")
+  discountMinor BigInt            @default(0) @map("discount_minor")
+  taxMinor      BigInt            @default(0) @map("tax_minor")
+  totalMinor    BigInt            @default(0) @map("total_minor")
+  /// Printed on the document.
+  notes         String?
+  terms         String?
+  footerNote    String?           @map("footer_note")
+  /// Never printed.
+  internalNotes String?           @map("internal_notes")
+  translations  Json              @default("{}")
+  templateId    String?           @map("template_id") @db.Uuid
+  template      DocumentTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  sentAt        DateTime?         @map("sent_at") @db.Timestamptz(6)
+  decidedAt     DateTime?         @map("decided_at") @db.Timestamptz(6)
+  /// Why it was accepted/rejected, or what the client picked.
+  decisionNote  String?           @map("decision_note")
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  sections  QuotationSection[]
+  invoices  Invoice[]
+  contracts Contract[]
+
+  @@index([companyId])
+  @@index([status])
+  @@index([issueDate])
+  @@map("quotations")
+}
+
+model QuotationSection {
+  id           String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  quotationId  String         @map("quotation_id") @db.Uuid
+  quotation    Quotation      @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+  position     Int            @default(0)
+  kind         DocSectionKind @default(STANDARD)
+  title        String?
+  description  String?
+  optionRule   OptionRule     @default(ANY) @map("option_rule")
+  translations Json           @default("{}")
+
+  lines QuotationLine[]
+
+  @@index([quotationId])
+  @@map("quotation_sections")
+}
+
+model QuotationLine {
+  id             String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sectionId      String           @map("section_id") @db.Uuid
+  section        QuotationSection @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  position       Int              @default(0)
+  /// Set when the line came from the product catalog.
+  productId      String?          @map("product_id") @db.Uuid
+  description    String
+  details        String?
+  /// e.g. "hour", "license", "user" — printed as "75 / hour".
+  unit           String?
+  quantity       Decimal          @default(1) @db.Decimal(12, 3)
+  unitPriceMinor BigInt           @default(0) @map("unit_price_minor")
+  discountPct    Decimal          @default(0) @map("discount_pct") @db.Decimal(5, 2)
+  cycle          BillingCycle     @default(ONE_TIME)
+  intervalCount  Int              @default(1) @map("interval_count")
+  startDate      DateTime?        @map("start_date") @db.Date
+  endDate        DateTime?        @map("end_date") @db.Date
+  /// Free text replacing the generated period ("1 Jan – 31 Dec 2027").
+  periodText     String?          @map("period_text")
+  /// Printed as "Included" and counts as zero.
+  isIncluded     Boolean          @default(false) @map("is_included")
+  taxEnabled     Boolean          @default(true) @map("tax_enabled")
+  taxRatePct     Decimal          @default(20) @map("tax_rate_pct") @db.Decimal(5, 2)
+  /// Net of discount, before tax.
+  amountMinor    BigInt           @default(0) @map("amount_minor")
+  taxMinor       BigInt           @default(0) @map("tax_minor")
+  translations   Json             @default("{}")
+
+  @@index([sectionId])
+  @@map("quotation_lines")
+}
+
+/// A printable layout: Handlebars HTML + CSS, edited in the document designer.
+model DocumentTemplate {
+  id         String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name       String
+  kind       DocumentKind
+  html       String
+  css        String       @default("")
+  isDefault  Boolean      @default(false) @map("is_default")
+  /// Which built-in layout this started from, so it can be reset.
+  builtinKey String?      @map("builtin_key")
+  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  quotations Quotation[]
+  invoices   Invoice[]
+  contracts  Contract[]
+
+  @@index([kind])
+  @@map("document_templates")
+}

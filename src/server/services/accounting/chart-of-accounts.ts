@@ -21,6 +21,7 @@ const DEFAULT_CHART: AccountSeed[] = [
       { code: "1100", name: "Cash", type: "ASSET", normalBalance: "DEBIT" },
       { code: "1110", name: "Bank", type: "ASSET", normalBalance: "DEBIT" },
       { code: "1200", name: "Accounts Receivable", type: "ASSET", normalBalance: "DEBIT" },
+      { code: "1300", name: "VAT Receivable (KDV)", type: "ASSET", normalBalance: "DEBIT" },
     ],
   },
   {
@@ -30,7 +31,7 @@ const DEFAULT_CHART: AccountSeed[] = [
     normalBalance: "CREDIT",
     children: [
       { code: "2100", name: "Accounts Payable", type: "LIABILITY", normalBalance: "CREDIT" },
-      { code: "2200", name: "Taxes Payable", type: "LIABILITY", normalBalance: "CREDIT" },
+      { code: "2200", name: "Taxes Payable (KDV)", type: "LIABILITY", normalBalance: "CREDIT" },
     ],
   },
   {

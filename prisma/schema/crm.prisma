@@ -30,6 +30,8 @@ model Company {
   city             String?
   country          String?
   taxId            String?       @map("tax_id")
+  /// Turkish "vergi dairesi" (tax office), printed next to the tax ID.
+  taxOffice        String?       @map("tax_office")
   logoUrl          String?       @map("logo_url")
   notes            String?
   billingModel     BillingModel  @map("billing_model")
@@ -39,15 +41,17 @@ model Company {
   createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt        DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  contracts      Contract[]
-  contacts       Contact[]
-  projects       Project[]
-  boards         Board[]
-  timeEntries    TimeEntry[]
-  invoices       Invoice[]
-  payments       Payment[]
-  expenses       Expense[]
-  journalEntries JournalEntry[]
+  contracts         Contract[]
+  contacts          Contact[]
+  projects          Project[]
+  boards            Board[]
+  timeEntries       TimeEntry[]
+  invoices          Invoice[]
+  quotations        Quotation[]
+  payments          Payment[]
+  expenses          Expense[]
+  recurringExpenses RecurringExpense[]
+  journalEntries    JournalEntry[]
 
   @@index([status])
   @@map("companies")
@@ -74,6 +78,9 @@ model Contact {
   isPrimary Boolean  @default(false) @map("is_primary")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  quotations Quotation[]
+  invoices   Invoice[]
 
   @@index([companyId])
   @@map("contacts")
@@ -109,6 +116,18 @@ model Contract {
   status             ContractStatus         @default(DRAFT)
   fileUrl            String?                @map("file_url")
   notes              String?
+  /// Printable contract: number, language, clauses (Markdown) and layout.
+  number             String?                @unique
+  language           DocLanguage            @default(EN)
+  /// Contract clauses in Markdown, in the contract's language.
+  body               String?
+  /// { "tr": { "body": "…", "title": "…" }, … }
+  translations       Json                   @default("{}")
+  quotationId        String?                @map("quotation_id") @db.Uuid
+  quotation          Quotation?             @relation(fields: [quotationId], references: [id], onDelete: SetNull)
+  templateId         String?                @map("template_id") @db.Uuid
+  template           DocumentTemplate?      @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  signedAt           DateTime?              @map("signed_at") @db.Date
   createdAt          DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime               @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 

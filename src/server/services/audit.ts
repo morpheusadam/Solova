@@ -50,7 +50,7 @@ function clip(value: unknown): string | null {
 function labelOf(row: any): string | null {
   if (!row || typeof row !== "object") return null;
   return clip(
-    row.name ?? row.title ?? row.invoiceNumber ?? row.displayName ?? row.description ?? row.body,
+    row.name ?? row.title ?? row.invoiceNumber ?? row.number ?? row.displayName ?? row.description ?? row.body,
   );
 }
 
@@ -70,9 +70,11 @@ const HREF: Record<string, (row: any) => string | null> = {
   contact: () => "/contacts",
   note: () => "/notes",
   time: () => "/time",
-  invoice: () => "/accounting",
+  invoice: (r) => (r?.id ? `/accounting/invoices/${r.id}` : "/accounting?tab=invoices"),
+  quotation: (r) => (r?.id ? `/accounting/quotations/${r.id}` : "/accounting?tab=quotations"),
+  document: () => "/accounting/designer",
   payment: () => "/accounting",
-  expense: () => "/accounting",
+  expense: () => "/accounting?tab=expenses",
   account: () => "/accounting",
   journal: () => "/accounting",
   user: () => "/team",
@@ -353,6 +355,18 @@ const SPECS: Record<string, Spec> = {
     },
   },
   "accounting.createExpense": { entity: "expense" },
+  "accounting.updateExpense": { entity: "expense" },
+  "accounting.voidExpense": { entity: "expense" },
+  "accounting.updateInvoice": { entity: "invoice" },
+  "accounting.duplicateInvoice": { entity: "invoice" },
+  "accounting.createRecurringExpense": { entity: "expense" },
+  "accounting.updateRecurringExpense": { entity: "expense" },
+  "accounting.setRecurringRate": { entity: "expense" },
+  "accounting.deleteRecurringRate": { entity: "expense" },
+  "accounting.deleteRecurringExpense": { entity: "expense" },
+  "accounting.generateRecurringExpenses": { entity: "expense", before: async () => null },
+  "quotation.delete": { entity: "quotation", before: named((db, id) => db.quotation.findUnique({ where: { id } })) },
+  "document.deleteTemplate": { entity: "document", before: named((db, id) => db.documentTemplate.findUnique({ where: { id } })) },
 
   // ── workspace ──
   "settings.update": { entity: "settings", after: () => ({ href: "/settings" }) },

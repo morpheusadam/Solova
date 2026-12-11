@@ -21,6 +21,7 @@ export const companyInput = z.object({
   city: z.string().max(100).optional().nullable(),
   country: z.string().max(100).optional().nullable(),
   taxId: z.string().max(100).optional().nullable(),
+  taxOffice: z.string().max(120).optional().nullable(),
   logoUrl: z.string().optional().nullable(),
   notes: z.string().max(5000).optional().nullable(),
   billingModel: z.enum(billingModels),

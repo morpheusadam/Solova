@@ -8,6 +8,7 @@ import {
   FolderKanban,
   History,
   LayoutDashboard,
+  Palette,
   Settings,
   SquareKanban,
   StickyNote,
@@ -43,6 +44,7 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
     items: [
       { href: "/time", label: "Time", icon: Clock },
       { href: "/accounting", label: "Accounting", icon: Calculator },
+      { href: "/accounting/designer", label: "Document designer", icon: Palette },
     ],
   },
   {
@@ -54,11 +56,15 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
   },
 ];
 
+const ALL_HREFS = GROUPS.flatMap((g) => g.items.map((i) => i.href));
+
 const SETTINGS: NavItem = { href: "/settings", label: "Settings", icon: Settings };
 
 function NavLink({ item, pathname }: { item: NavItem; pathname: string }) {
   const { href, label, icon: Icon } = item;
-  const active = pathname === href || pathname.startsWith(`${href}/`);
+  const matches = (h: string) => pathname === h || pathname.startsWith(`${h}/`);
+  // The most specific item wins (Accounting vs. Accounting → Designer).
+  const active = matches(href) && !ALL_HREFS.some((h) => h.length > href.length && h.startsWith(href) && matches(h));
   return (
     <Link
       href={href}

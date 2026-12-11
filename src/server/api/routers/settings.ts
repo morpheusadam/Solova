@@ -7,16 +7,19 @@ import { adminProcedure, createTRPCRouter, protectedProcedure } from "~/server/a
 
 export const settingsRouter = createTRPCRouter({
   get: protectedProcedure.query(async ({ ctx }) => {
-    const settings = await ctx.db.settings.findUnique({ where: { id: 1 } });
-    return settings ?? (await ctx.db.settings.create({ data: { id: 1 } }));
+    const settings =
+      (await ctx.db.settings.findUnique({ where: { id: 1 } })) ??
+      (await ctx.db.settings.create({ data: { id: 1 } }));
+    return { ...settings, defaultTaxRatePct: Number(settings.defaultTaxRatePct) };
   }),
 
   /** Workspace-wide, so admins only. */
   update: adminProcedure
     .input(settingsInput.partial())
-    .mutation(({ ctx, input }) =>
-      ctx.db.settings.update({ where: { id: 1 }, data: input }),
-    ),
+    .mutation(async ({ ctx, input }) => {
+      const settings = await ctx.db.settings.update({ where: { id: 1 }, data: input });
+      return { ...settings, defaultTaxRatePct: Number(settings.defaultTaxRatePct) };
+    }),
 
   /** Full JSON export of every module — the "Export all data" backup action. Admins only. */
   exportAll: adminProcedure.mutation(async ({ ctx }) => {
@@ -43,8 +46,15 @@ export const settingsRouter = createTRPCRouter({
       journalLines,
       invoices,
       invoiceLines,
+      invoiceSections,
+      quotations,
+      quotationSections,
+      quotationLines,
+      documentTemplates,
       payments,
       expenses,
+      recurringExpenses,
+      recurringExpenseRates,
       automationRules,
       cardTemplates,
       boardTemplates,
@@ -74,8 +84,15 @@ export const settingsRouter = createTRPCRouter({
       ctx.db.journalLine.findMany(),
       ctx.db.invoice.findMany(),
       ctx.db.invoiceLine.findMany(),
+      ctx.db.invoiceSection.findMany(),
+      ctx.db.quotation.findMany(),
+      ctx.db.quotationSection.findMany(),
+      ctx.db.quotationLine.findMany(),
+      ctx.db.documentTemplate.findMany(),
       ctx.db.payment.findMany(),
       ctx.db.expense.findMany(),
+      ctx.db.recurringExpense.findMany(),
+      ctx.db.recurringExpenseRate.findMany(),
       ctx.db.automationRule.findMany(),
       ctx.db.cardTemplate.findMany(),
       ctx.db.boardTemplate.findMany(),
@@ -97,7 +114,7 @@ export const settingsRouter = createTRPCRouter({
 
     return {
       exportedAt: new Date().toISOString(),
-      version: 2,
+      version: 3,
       data: {
         settings,
         companies,
@@ -121,8 +138,15 @@ export const settingsRouter = createTRPCRouter({
         journalLines,
         invoices,
         invoiceLines,
+        invoiceSections,
+        quotations,
+        quotationSections,
+        quotationLines,
+        documentTemplates,
         payments,
         expenses,
+        recurringExpenses,
+        recurringExpenseRates,
         automationRules,
         cardTemplates,
         boardTemplates,

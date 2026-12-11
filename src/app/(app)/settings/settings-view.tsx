@@ -5,6 +5,7 @@ import { useTheme } from "next-themes";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
+import { BusinessDocsPanel } from "./business-docs-panel";
 import { BackgroundPicker } from "~/components/shared/background-picker";
 import { Field } from "~/components/shared/field";
 import { PageHeader } from "~/components/shared/page-header";
@@ -107,7 +108,6 @@ export function SettingsView() {
                 locale: String(data.get("locale")),
                 timezone: String(data.get("timezone")),
                 dateFormat: String(data.get("dateFormat")),
-                invoicePrefix: String(data.get("invoicePrefix")),
               });
             }}
           >
@@ -143,9 +143,6 @@ export function SettingsView() {
             <Field id="dateFormat" label="Date format">
               <Input id="dateFormat" name="dateFormat" defaultValue={settings.dateFormat} />
             </Field>
-            <Field id="invoicePrefix" label="Invoice prefix" hint={`Next: ${settings.invoicePrefix}${String(settings.nextInvoiceSeq).padStart(4, "0")}`}>
-              <Input id="invoicePrefix" name="invoicePrefix" defaultValue={settings.invoicePrefix} />
-            </Field>
             <div className="flex items-end">
               <Button type="submit" loading={update.isPending}>
                 Save settings
@@ -154,6 +151,8 @@ export function SettingsView() {
           </form>
         </section>
         ) : null}
+
+        {isAdmin ? <BusinessDocsPanel settings={settings} /> : null}
 
         <AccountPanel />
 

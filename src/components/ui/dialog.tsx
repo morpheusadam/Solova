@@ -6,6 +6,32 @@ import * as React from "react";
 
 import { cn } from "~/lib/utils";
 
+/** Selects, popovers and dropdowns render here, outside the dialog's DOM. */
+const POPPER_SELECTOR =
+  "[data-radix-popper-content-wrapper],[data-radix-select-viewport],[role=listbox],[role=menu]";
+
+/**
+ * When a list/popover is open inside a dialog, a click anywhere else is meant
+ * to close that list, not the dialog. Radix closes the list first, so by the
+ * time the dialog hears about the click the list is already gone. Remember, in
+ * the capture phase, that a popper was open when the pointer went down.
+ */
+let lastPopperDismissAt = 0;
+if (typeof window !== "undefined") {
+  window.addEventListener(
+    "pointerdown",
+    () => {
+      if (document.querySelector(POPPER_SELECTOR)) lastPopperDismissAt = Date.now();
+    },
+    true,
+  );
+}
+
+function belongsToPopper(target: EventTarget | null): boolean {
+  if ((target as Element | null)?.closest?.(POPPER_SELECTOR)) return true;
+  return Date.now() - lastPopperDismissAt < 400;
+}
+
 export const Dialog = DialogPrimitive.Root;
 export const DialogTrigger = DialogPrimitive.Trigger;
 export const DialogClose = DialogPrimitive.Close;
@@ -19,7 +45,7 @@ export const DialogContent = React.forwardRef<
     hideHeader?: boolean;
     wide?: boolean;
   }
->(({ className, children, title, description, hideHeader, wide, ...props }, ref) => (
+>(({ className, children, title, description, hideHeader, wide, onPointerDownOutside, onInteractOutside, ...props }, ref) => (
   <DialogPrimitive.Portal>
     <DialogPrimitive.Overlay
       className="animate-overlay-in fixed inset-0 z-[600] bg-backdrop"
@@ -29,23 +55,14 @@ export const DialogContent = React.forwardRef<
       // Selects/popovers/dropdowns portal outside the dialog DOM, so a click on
       // one registers as an "outside" interaction and would close the dialog.
       // Ignore interactions that originate inside any Radix popper.
+      // A click elsewhere while one is open only closes that list (see above).
       onPointerDownOutside={(event) => {
-        if (
-          (event.target as Element | null)?.closest(
-            "[data-radix-popper-content-wrapper],[data-radix-select-viewport]",
-          )
-        ) {
-          event.preventDefault();
-        }
+        if (belongsToPopper(event.target)) event.preventDefault();
+        onPointerDownOutside?.(event);
       }}
       onInteractOutside={(event) => {
-        if (
-          (event.target as Element | null)?.closest(
-            "[data-radix-popper-content-wrapper],[data-radix-select-viewport]",
-          )
-        ) {
-          event.preventDefault();
-        }
+        if (belongsToPopper(event.target)) event.preventDefault();
+        onInteractOutside?.(event);
       }}
       className={cn(
         "glass-modal animate-modal-in fixed top-1/2 left-1/2 z-[700] max-h-[85dvh] w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto p-6",

@@ -189,6 +189,9 @@ export function CompanyFormDialog({
           <Field id="taxId" label="Tax ID" error={errors.taxId?.message}>
             <Input id="taxId" {...form.register("taxId")} />
           </Field>
+          <Field id="taxOffice" label="Tax office" error={errors.taxOffice?.message}>
+            <Input id="taxOffice" {...form.register("taxOffice")} />
+          </Field>
           <Field id="city" label="City" error={errors.city?.message}>
             <Input id="city" {...form.register("city")} />
           </Field>

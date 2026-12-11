@@ -26,6 +26,11 @@ RUN pnpm prisma generate && pnpm build
 FROM base AS runtime
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
 RUN npm install -g prisma@6.19.3 && npm cache clean --force
+# Headless Chromium prints quotations, invoices and contracts to PDF.
+RUN apt-get update -y \
+ && apt-get install -y --no-install-recommends chromium \
+ && rm -rf /var/lib/apt/lists/*
+ENV CHROMIUM_PATH=/usr/bin/chromium
 COPY --from=build /app/.next/standalone ./
 COPY --from=build /app/.next/static ./.next/static
 COPY --from=build /app/public ./public

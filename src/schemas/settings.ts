@@ -2,6 +2,13 @@ import { z } from "zod";
 
 import { hexColor } from "./common";
 
+const numberFormat = z
+  .string()
+  .trim()
+  .min(1)
+  .max(60)
+  .regex(/^[^{}]*(\{(YYYY|YY|MM|DD|SEQ(:\d)?)\}[^{}]*)*$/, "Use only {YYYY} {YY} {MM} {DD} {SEQ:n} tokens");
+
 export const themes = ["LIGHT", "DARK", "SYSTEM"] as const;
 
 export const settingsInput = z.object({
@@ -16,6 +23,24 @@ export const settingsInput = z.object({
   theme: z.enum(themes),
   appBackground: z.string().max(500).nullable(),
   appLogoUrl: z.string().max(500).nullable(),
+  // business profile & documents
+  docLogoUrl: z.string().max(500).nullable(),
+  bizLegalName: z.string().max(200).nullable(),
+  bizAddress: z.string().max(1000).nullable(),
+  bizPhone: z.string().max(60).nullable(),
+  bizWebsite: z.string().max(200).nullable(),
+  bizTaxOffice: z.string().max(120).nullable(),
+  bizTaxId: z.string().max(60).nullable(),
+  bizBankDetails: z.string().max(2000).nullable(),
+  docAccentColor: hexColor,
+  docDefaultLanguage: z.enum(["EN", "TR", "AR"]),
+  taxEnabledByDefault: z.boolean(),
+  defaultTaxRatePct: z.number().min(0).max(100),
+  quotationNumberFormat: numberFormat,
+  invoiceNumberFormat: numberFormat,
+  contractNumberFormat: numberFormat,
+  quotationValidityDays: z.number().int().min(0).max(3650),
+  invoiceDueDays: z.number().int().min(0).max(3650),
 });
 
 export type SettingsInput = z.infer<typeof settingsInput>;

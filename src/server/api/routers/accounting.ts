@@ -1,15 +1,21 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
+import { type Prisma } from "@prisma/client";
+
 import { asNumber } from "~/lib/money";
+import { todayUtc } from "~/lib/recurrence";
 import {
   accountInput,
   expenseInput,
-  invoiceInput,
   journalEntryInput,
   paymentInput,
+  recurringExpenseInput,
+  recurringExpenseUpdateInput,
+  recurringRateInput,
 } from "~/schemas/accounting";
 import { uuid } from "~/schemas/common";
+import { invoiceDocInput, type InvoiceDocInput } from "~/schemas/documents";
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 import {
   postExpense,
@@ -17,8 +23,23 @@ import {
   postJournalEntry,
   postPaymentReceived,
   refreshInvoiceStatus,
+  reverseExpenseEntry,
   reverseJournalEntry,
 } from "~/server/services/accounting/posting";
+import {
+  applyRatesToGenerated,
+  expenseTax,
+  generateDueRecurringExpenses,
+  generateDueRecurringExpensesThrottled,
+  planNextDate,
+  rateOn,
+} from "~/server/services/accounting/recurring";
+import { sectionInclude, toDocSections } from "~/server/services/documents/load";
+import {
+  documentTotals,
+  nextInvoiceNumber,
+  replaceInvoiceSections,
+} from "~/server/services/documents/persist";
 import {
   balanceSheet,
   incomeReport,
@@ -92,20 +113,30 @@ export const accountingRouter = createTRPCRouter({
     ctx.db.$transaction((tx) => reverseJournalEntry(tx, input)),
   ),
 
-  // ── invoices ──────────────────────────────────────────────────────────────
+  // ── invoices ──────────────────────────────────────────────────────────
   invoices: protectedProcedure
     .input(z.object({ companyId: uuid.optional() }).optional())
     .query(async ({ ctx, input }) => {
       const invoices = await ctx.db.invoice.findMany({
         where: { companyId: input?.companyId },
-        orderBy: { issueDate: "desc" },
+        orderBy: [{ issueDate: "desc" }, { createdAt: "desc" }],
         include: {
           company: { select: { id: true, name: true } },
+          quotation: { select: { id: true, number: true } },
           payments: { select: { amountMinor: true } },
         },
       });
       return invoices.map((i) => ({
-        ...i,
+        id: i.id,
+        invoiceNumber: i.invoiceNumber,
+        issueDate: i.issueDate,
+        dueDate: i.dueDate,
+        status: i.status,
+        subject: i.subject,
+        language: i.language,
+        currencyCode: i.currencyCode,
+        company: i.company,
+        quotation: i.quotation,
         subtotalMinor: asNumber(i.subtotalMinor),
         taxMinor: asNumber(i.taxMinor),
         totalMinor: asNumber(i.totalMinor),
@@ -117,78 +148,130 @@ export const accountingRouter = createTRPCRouter({
     const invoice = await ctx.db.invoice.findUnique({
       where: { id: input },
       include: {
-        company: true,
+        company: { select: { id: true, name: true, currencyCode: true } },
         contract: { select: { id: true, title: true } },
         project: { select: { id: true, name: true } },
-        lines: { orderBy: { createdAt: "asc" } },
+        quotation: { select: { id: true, number: true } },
+        sections: sectionInclude,
         payments: { orderBy: { paidAt: "desc" } },
       },
     });
     if (!invoice) throw new TRPCError({ code: "NOT_FOUND" });
     return {
-      ...invoice,
+      id: invoice.id,
+      invoiceNumber: invoice.invoiceNumber,
+      status: invoice.status,
+      companyId: invoice.companyId,
+      company: invoice.company,
+      contactId: invoice.contactId,
+      contractId: invoice.contractId,
+      contract: invoice.contract,
+      projectId: invoice.projectId,
+      project: invoice.project,
+      quotation: invoice.quotation,
+      issueDate: invoice.issueDate,
+      dueDate: invoice.dueDate,
+      currencyCode: invoice.currencyCode,
+      language: invoice.language,
+      taxEnabled: invoice.taxEnabled,
+      templateId: invoice.templateId,
+      title: invoice.title,
+      subtitle: invoice.subtitle,
+      subject: invoice.subject,
+      notes: invoice.notes,
+      terms: invoice.terms,
+      footerNote: invoice.footerNote,
+      internalNotes: invoice.internalNotes,
+      translations: invoice.translations,
       subtotalMinor: asNumber(invoice.subtotalMinor),
       taxMinor: asNumber(invoice.taxMinor),
       totalMinor: asNumber(invoice.totalMinor),
-      lines: invoice.lines.map((l) => ({
-        ...l,
-        quantity: Number(l.quantity),
-        unitPriceMinor: asNumber(l.unitPriceMinor),
-        amountMinor: asNumber(l.amountMinor),
-      })),
-      payments: invoice.payments.map((p) => ({
-        ...p,
-        amountMinor: asNumber(p.amountMinor),
-      })),
+      sections: toDocSections(invoice.sections),
+      payments: invoice.payments.map((p) => ({ ...p, amountMinor: asNumber(p.amountMinor) })),
+      paidMinor: invoice.payments.reduce((s, p) => s + asNumber(p.amountMinor), 0),
     };
   }),
 
-  /** Creates a DRAFT invoice with the next sequential number. */
-  createInvoice: protectedProcedure.input(invoiceInput).mutation(({ ctx, input }) =>
+  /** Creates a DRAFT invoice numbered from Settings → invoice number format. */
+  createInvoice: protectedProcedure.input(invoiceDocInput).mutation(({ ctx, input }) =>
     ctx.db.$transaction(async (tx) => {
       const settings = await tx.settings.findUniqueOrThrow({ where: { id: 1 } });
-      const invoiceNumber = `${settings.invoicePrefix}${String(settings.nextInvoiceSeq).padStart(4, "0")}`;
-      await tx.settings.update({
-        where: { id: 1 },
-        data: { nextInvoiceSeq: settings.nextInvoiceSeq + 1 },
-      });
-
-      const subtotal = input.lines.reduce(
-        (s, l) => s + Math.round(l.quantity * l.unitPriceMinor),
-        0,
-      );
-      const company = await tx.company.findUniqueOrThrow({ where: { id: input.companyId } });
-
-      return tx.invoice.create({
+      const invoiceNumber = await nextInvoiceNumber(tx, settings.invoiceNumberFormat, input.issueDate);
+      const invoice = await tx.invoice.create({
         data: {
-          companyId: input.companyId,
-          contractId: input.contractId ?? null,
-          projectId: input.projectId ?? null,
+          ...invoiceHeader(input),
           invoiceNumber,
-          issueDate: input.issueDate,
-          dueDate: input.dueDate ?? null,
           status: "DRAFT",
-          subtotalMinor: subtotal,
-          taxMinor: input.taxMinor,
-          totalMinor: subtotal + input.taxMinor,
-          currencyCode: company.currencyCode ?? settings.baseCurrency,
-          notes: input.notes,
-          lines: {
-            create: input.lines.map((l) => ({
-              description: l.description,
-              quantity: l.quantity,
-              unitPriceMinor: l.unitPriceMinor,
-              amountMinor: Math.round(l.quantity * l.unitPriceMinor),
-              sourceType: l.productId ? "PRODUCT" : "MANUAL",
-              sourceId: l.productId ?? null,
-            })),
-          },
         },
       });
+      await replaceInvoiceSections(tx, invoice.id, input.sections, input.taxEnabled);
+      return { id: invoice.id, invoiceNumber: invoice.invoiceNumber };
     }),
   ),
 
-  /** DRAFT → SENT: writes the DR AR / CR Revenue journal entry. */
+  /** Drafts only — an issued invoice is in the ledger; void and re-issue instead. */
+  updateInvoice: protectedProcedure
+    .input(z.object({ id: uuid, data: invoiceDocInput }))
+    .mutation(({ ctx, input }) =>
+      ctx.db.$transaction(async (tx) => {
+        const invoice = await tx.invoice.findUnique({ where: { id: input.id } });
+        if (!invoice) throw new TRPCError({ code: "NOT_FOUND" });
+        if (invoice.status !== "DRAFT") {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "Only draft invoices can be edited. Void it and duplicate to change an issued invoice.",
+          });
+        }
+        await tx.invoice.update({ where: { id: input.id }, data: invoiceHeader(input.data) });
+        await replaceInvoiceSections(tx, input.id, input.data.sections, input.data.taxEnabled);
+        return { id: invoice.id, invoiceNumber: invoice.invoiceNumber };
+      }),
+    ),
+
+  /** Copies an invoice into a new draft dated today (e.g. next month's bill). */
+  duplicateInvoice: protectedProcedure.input(uuid).mutation(({ ctx, input }) =>
+    ctx.db.$transaction(async (tx) => {
+      const source = await tx.invoice.findUnique({
+        where: { id: input },
+        include: { sections: sectionInclude },
+      });
+      if (!source) throw new TRPCError({ code: "NOT_FOUND" });
+      const settings = await tx.settings.findUniqueOrThrow({ where: { id: 1 } });
+      const today = todayUtc(settings.timezone);
+      const invoiceNumber = await nextInvoiceNumber(tx, settings.invoiceNumberFormat, today);
+      const sections = toDocSections(source.sections) as InvoiceDocInput["sections"];
+      const invoice = await tx.invoice.create({
+        data: {
+          companyId: source.companyId,
+          contactId: source.contactId,
+          contractId: source.contractId,
+          projectId: source.projectId,
+          quotationId: source.quotationId,
+          invoiceNumber,
+          issueDate: today,
+          dueDate: new Date(today.getTime() + settings.invoiceDueDays * 86_400_000),
+          status: "DRAFT",
+          title: source.title,
+          subtitle: source.subtitle,
+          subject: source.subject,
+          language: source.language,
+          taxEnabled: source.taxEnabled,
+          currencyCode: source.currencyCode,
+          notes: source.notes,
+          terms: source.terms,
+          footerNote: source.footerNote,
+          internalNotes: source.internalNotes,
+          translations: source.translations ?? {},
+          templateId: source.templateId,
+          ...documentTotals(sections, source.taxEnabled),
+        },
+      });
+      await replaceInvoiceSections(tx, invoice.id, sections, source.taxEnabled);
+      return { id: invoice.id, invoiceNumber };
+    }),
+  ),
+
+  /** DRAFT → SENT: DR AR / CR Revenue + CR Taxes Payable for the KDV. */
   postInvoice: protectedProcedure.input(uuid).mutation(({ ctx, input }) =>
     ctx.db.$transaction(async (tx) => {
       const invoice = await tx.invoice.findUnique({ where: { id: input } });
@@ -196,14 +279,20 @@ export const accountingRouter = createTRPCRouter({
       if (invoice.status !== "DRAFT") {
         throw new TRPCError({ code: "CONFLICT", message: "Only draft invoices can be issued." });
       }
+      if (asNumber(invoice.totalMinor) <= 0) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "The invoice total is zero — add priced lines first." });
+      }
       await postInvoiceIssued(tx, {
         id: invoice.id,
         companyId: invoice.companyId,
         totalMinor: asNumber(invoice.totalMinor),
+        taxMinor: asNumber(invoice.taxMinor),
         issueDate: invoice.issueDate,
         invoiceNumber: invoice.invoiceNumber,
       });
-      return tx.invoice.update({ where: { id: input }, data: { status: "SENT" } });
+      const updated = await tx.invoice.update({ where: { id: input }, data: { status: "SENT" } });
+      await refreshInvoiceStatus(tx, input);
+      return { id: updated.id, invoiceNumber: updated.invoiceNumber };
     }),
   ),
 
@@ -227,7 +316,8 @@ export const accountingRouter = createTRPCRouter({
       if (entry) {
         await reverseJournalEntry(tx, entry.id, `Void invoice ${invoice.invoiceNumber}`);
       }
-      return tx.invoice.update({ where: { id: input }, data: { status: "VOID" } });
+      const updated = await tx.invoice.update({ where: { id: input }, data: { status: "VOID" } });
+      return { id: updated.id, invoiceNumber: updated.invoiceNumber };
     }),
   ),
 
@@ -282,43 +372,235 @@ export const accountingRouter = createTRPCRouter({
     }),
   ),
 
-  // ── expenses ──────────────────────────────────────────────────────────────
-  expenses: protectedProcedure.query(async ({ ctx }) => {
-    const expenses = await ctx.db.expense.findMany({
-      orderBy: { spentAt: "desc" },
-      take: 200,
-      include: {
-        company: { select: { id: true, name: true } },
-        categoryAccount: { select: { id: true, code: true, name: true } },
-      },
-    });
-    return expenses.map((e) => ({ ...e, amountMinor: asNumber(e.amountMinor) }));
-  }),
+  // ── expenses ──────────────────────────────────────────────────────────
+  expenses: protectedProcedure
+    .input(
+      z
+        .object({
+          includeVoided: z.boolean().default(false),
+          recurringExpenseId: uuid.optional(),
+        })
+        .optional(),
+    )
+    .query(async ({ ctx, input }) => {
+      await generateDueRecurringExpensesThrottled(ctx.db);
+      const expenses = await ctx.db.expense.findMany({
+        where: {
+          ...(input?.includeVoided ? {} : { voidedAt: null }),
+          ...(input?.recurringExpenseId ? { recurringExpenseId: input.recurringExpenseId } : {}),
+        },
+        orderBy: [{ spentAt: "desc" }, { createdAt: "desc" }],
+        take: 500,
+        include: {
+          company: { select: { id: true, name: true } },
+          categoryAccount: { select: { id: true, code: true, name: true } },
+          recurringExpense: { select: { id: true, name: true } },
+        },
+      });
+      return expenses.map((e) => ({
+        ...e,
+        amountMinor: asNumber(e.amountMinor),
+        taxMinor: asNumber(e.taxMinor),
+        taxRatePct: Number(e.taxRatePct),
+        totalMinor: asNumber(e.amountMinor) + asNumber(e.taxMinor),
+      }));
+    }),
 
   createExpense: protectedProcedure.input(expenseInput).mutation(({ ctx, input }) =>
     ctx.db.$transaction(async (tx) => {
+      const taxMinor = expenseTax(input.amountMinor, input.taxEnabled, input.taxRatePct);
       const expense = await tx.expense.create({
-        data: {
-          companyId: input.companyId ?? null,
-          categoryAccountId: input.categoryAccountId,
-          description: input.description,
-          amountMinor: input.amountMinor,
-          spentAt: input.spentAt,
-          billable: input.billable,
-          receiptUrl: input.receiptUrl,
-        },
+        data: { ...expenseData(input), taxMinor },
       });
       await postExpense(tx, {
         id: expense.id,
         companyId: input.companyId,
         categoryAccountId: input.categoryAccountId,
         amountMinor: input.amountMinor,
+        taxMinor,
+        method: input.method,
         spentAt: input.spentAt,
         description: input.description,
       });
-      return expense;
+      return { id: expense.id, description: expense.description };
     }),
   ),
+
+  /**
+   * Edits any expense, generated ones included: the old ledger entry is
+   * reversed and the corrected one posted, so the books show both.
+   */
+  updateExpense: protectedProcedure
+    .input(z.object({ id: uuid, data: expenseInput }))
+    .mutation(({ ctx, input }) =>
+      ctx.db.$transaction(async (tx) => {
+        const existing = await tx.expense.findUnique({ where: { id: input.id } });
+        if (!existing) throw new TRPCError({ code: "NOT_FOUND" });
+        if (existing.voidedAt) {
+          throw new TRPCError({ code: "CONFLICT", message: "This expense was voided." });
+        }
+        const data = input.data;
+        const taxMinor = expenseTax(data.amountMinor, data.taxEnabled, data.taxRatePct);
+        await reverseExpenseEntry(tx, existing.id, `Correction: ${existing.description}`);
+        const expense = await tx.expense.update({
+          where: { id: existing.id },
+          data: { ...expenseData(data), taxMinor },
+        });
+        await postExpense(tx, {
+          id: expense.id,
+          companyId: data.companyId,
+          categoryAccountId: data.categoryAccountId,
+          amountMinor: data.amountMinor,
+          taxMinor,
+          method: data.method,
+          spentAt: data.spentAt,
+          description: data.description,
+        });
+        return { id: expense.id, description: expense.description };
+      }),
+    ),
+
+  /**
+   * Voids an expense: its entry is reversed and the row kept, so a recurring
+   * plan does not generate that billing date again.
+   */
+  voidExpense: protectedProcedure.input(uuid).mutation(({ ctx, input }) =>
+    ctx.db.$transaction(async (tx) => {
+      const expense = await tx.expense.findUnique({ where: { id: input } });
+      if (!expense) throw new TRPCError({ code: "NOT_FOUND" });
+      if (expense.voidedAt) return { id: expense.id, description: expense.description };
+      await reverseExpenseEntry(tx, expense.id, `Void expense: ${expense.description}`);
+      await tx.expense.update({ where: { id: input }, data: { voidedAt: new Date() } });
+      return { id: expense.id, description: expense.description };
+    }),
+  ),
+
+  // ── recurring expenses (subscriptions) ────────────────────────────────────
+  recurringExpenses: protectedProcedure.query(async ({ ctx }) => {
+    await generateDueRecurringExpensesThrottled(ctx.db);
+    const settings = await ctx.db.settings.findUnique({ where: { id: 1 } });
+    const today = todayUtc(settings?.timezone ?? "UTC");
+    const plans = await ctx.db.recurringExpense.findMany({
+      orderBy: [{ isActive: "desc" }, { name: "asc" }],
+      include: {
+        rates: { orderBy: { effectiveFrom: "asc" } },
+        categoryAccount: { select: { id: true, code: true, name: true } },
+        company: { select: { id: true, name: true } },
+        _count: { select: { expenses: { where: { voidedAt: null } } } },
+      },
+    });
+    return plans.map((p) => {
+      const next = planNextDate(p, today);
+      return {
+        ...p,
+        taxRatePct: Number(p.taxRatePct),
+        rates: p.rates.map((r) => ({ ...r, amountMinor: asNumber(r.amountMinor) })),
+        currentAmountMinor: rateOn(p.rates, today) ?? 0,
+        nextDate: next,
+        nextAmountMinor: next ? rateOn(p.rates, next) : null,
+        generatedCount: p._count.expenses,
+      };
+    });
+  }),
+
+  createRecurringExpense: protectedProcedure
+    .input(recurringExpenseInput)
+    .mutation(async ({ ctx, input }) => {
+      const { amountMinor, ...plan } = input;
+      const created = await ctx.db.recurringExpense.create({
+        data: {
+          ...recurringData(plan),
+          startDate: input.startDate,
+          rates: { create: { effectiveFrom: input.startDate, amountMinor } },
+        },
+      });
+      await generateDueRecurringExpenses(ctx.db, { planId: created.id });
+      return { id: created.id, name: created.name };
+    }),
+
+  /** Plan details. Changing the price is a rate change (see below). */
+  updateRecurringExpense: protectedProcedure
+    .input(recurringExpenseUpdateInput)
+    .mutation(async ({ ctx, input }) => {
+      const { id, ...plan } = input;
+      const updated = await ctx.db.recurringExpense.update({
+        where: { id },
+        data: { ...recurringData(plan), startDate: plan.startDate },
+      });
+      // Keep the earliest rate at or before the start date.
+      const first = await ctx.db.recurringExpenseRate.findFirst({
+        where: { recurringExpenseId: id },
+        orderBy: { effectiveFrom: "asc" },
+      });
+      if (first && first.effectiveFrom > plan.startDate) {
+        await ctx.db.recurringExpenseRate.update({
+          where: { id: first.id },
+          data: { effectiveFrom: plan.startDate },
+        });
+      }
+      await generateDueRecurringExpenses(ctx.db, { planId: id });
+      return { id: updated.id, name: updated.name };
+    }),
+
+  /**
+   * The price changed from `effectiveFrom`. With applyToGenerated, expenses
+   * already generated from that date are corrected too (reversal + re-post).
+   */
+  setRecurringRate: protectedProcedure.input(recurringRateInput).mutation(({ ctx, input }) =>
+    ctx.db.$transaction(async (tx) => {
+      const plan = await tx.recurringExpense.findUnique({ where: { id: input.recurringExpenseId } });
+      if (!plan) throw new TRPCError({ code: "NOT_FOUND" });
+      await tx.recurringExpenseRate.upsert({
+        where: {
+          recurringExpenseId_effectiveFrom: {
+            recurringExpenseId: input.recurringExpenseId,
+            effectiveFrom: input.effectiveFrom,
+          },
+        },
+        update: { amountMinor: input.amountMinor, note: input.note ?? null },
+        create: {
+          recurringExpenseId: input.recurringExpenseId,
+          effectiveFrom: input.effectiveFrom,
+          amountMinor: input.amountMinor,
+          note: input.note ?? null,
+        },
+      });
+      const corrected = input.applyToGenerated
+        ? await applyRatesToGenerated(tx, input.recurringExpenseId, input.effectiveFrom)
+        : 0;
+      return { id: plan.id, name: plan.name, corrected };
+    }),
+  ),
+
+  deleteRecurringRate: protectedProcedure
+    .input(z.object({ id: uuid, applyToGenerated: z.boolean().default(true) }))
+    .mutation(({ ctx, input }) =>
+      ctx.db.$transaction(async (tx) => {
+        const rate = await tx.recurringExpenseRate.findUnique({ where: { id: input.id } });
+        if (!rate) throw new TRPCError({ code: "NOT_FOUND" });
+        const count = await tx.recurringExpenseRate.count({
+          where: { recurringExpenseId: rate.recurringExpenseId },
+        });
+        if (count <= 1) {
+          throw new TRPCError({ code: "CONFLICT", message: "A plan needs at least one price." });
+        }
+        await tx.recurringExpenseRate.delete({ where: { id: input.id } });
+        const corrected = input.applyToGenerated
+          ? await applyRatesToGenerated(tx, rate.recurringExpenseId, rate.effectiveFrom)
+          : 0;
+        return { id: rate.recurringExpenseId, corrected };
+      }),
+    ),
+
+  /** Deleting a plan keeps the expenses it generated (they lose the link). */
+  deleteRecurringExpense: protectedProcedure.input(uuid).mutation(async ({ ctx, input }) => {
+    const plan = await ctx.db.recurringExpense.delete({ where: { id: input } });
+    return { id: plan.id, name: plan.name };
+  }),
+
+  generateRecurringExpenses: protectedProcedure.mutation(async ({ ctx }) => ({
+    created: await generateDueRecurringExpenses(ctx.db),
+  })),
 
   // ── reports ───────────────────────────────────────────────────────────────
   pnl: protectedProcedure
@@ -333,3 +615,61 @@ export const accountingRouter = createTRPCRouter({
     .input(z.object({ from: z.coerce.date(), groupBy: z.enum(["month", "company"]) }))
     .query(({ ctx, input }) => incomeReport(ctx.db, input)),
 });
+
+function invoiceHeader(input: InvoiceDocInput) {
+  return {
+    companyId: input.companyId,
+    contactId: input.contactId ?? null,
+    contractId: input.contractId ?? null,
+    projectId: input.projectId ?? null,
+    issueDate: input.issueDate,
+    dueDate: input.dueDate ?? null,
+    currencyCode: input.currencyCode,
+    language: input.language,
+    taxEnabled: input.taxEnabled,
+    templateId: input.templateId ?? null,
+    title: input.title ?? null,
+    subtitle: input.subtitle ?? null,
+    subject: input.subject ?? null,
+    notes: input.notes ?? null,
+    terms: input.terms ?? null,
+    footerNote: input.footerNote ?? null,
+    internalNotes: input.internalNotes ?? null,
+    translations: (input.translations ?? {}) as Prisma.InputJsonValue,
+    ...documentTotals(input.sections, input.taxEnabled),
+  };
+}
+
+function expenseData(input: z.infer<typeof expenseInput>) {
+  return {
+    companyId: input.companyId ?? null,
+    categoryAccountId: input.categoryAccountId,
+    description: input.description,
+    vendor: input.vendor ?? null,
+    amountMinor: input.amountMinor,
+    taxEnabled: input.taxEnabled,
+    taxRatePct: input.taxEnabled ? input.taxRatePct : 0,
+    method: input.method,
+    spentAt: input.spentAt,
+    billable: input.billable,
+    receiptUrl: input.receiptUrl ?? null,
+    notes: input.notes ?? null,
+  };
+}
+
+function recurringData(input: Omit<z.infer<typeof recurringExpenseInput>, "amountMinor" | "startDate">) {
+  return {
+    name: input.name,
+    vendor: input.vendor ?? null,
+    categoryAccountId: input.categoryAccountId,
+    companyId: input.companyId ?? null,
+    cycle: input.cycle,
+    intervalCount: input.cycle === "EVERY_N_MONTHS" ? input.intervalCount : 1,
+    endDate: input.endDate ?? null,
+    method: input.method,
+    taxEnabled: input.taxEnabled,
+    taxRatePct: input.taxEnabled ? input.taxRatePct : 0,
+    isActive: input.isActive,
+    notes: input.notes ?? null,
+  };
+}

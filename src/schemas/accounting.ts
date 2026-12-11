@@ -26,25 +26,6 @@ export const journalEntryInput = z.object({
   lines: z.array(journalLineInput).min(2, "At least two lines"),
 });
 
-export const invoiceLineInput = z.object({
-  description: z.string().min(1).max(500),
-  quantity: z.number().positive().max(1_000_000),
-  unitPriceMinor: moneyMinor,
-  /** Set when the line was added from the product catalog. */
-  productId: uuid.optional().nullable(),
-});
-
-export const invoiceInput = z.object({
-  companyId: uuid,
-  contractId: uuid.optional().nullable(),
-  projectId: uuid.optional().nullable(),
-  issueDate: isoDate,
-  dueDate: isoDate.optional().nullable(),
-  taxMinor: moneyMinor.default(0),
-  notes: z.string().max(5000).optional().nullable(),
-  lines: z.array(invoiceLineInput).min(1, "At least one line"),
-});
-
 export const paymentInput = z.object({
   companyId: uuid,
   invoiceId: uuid.optional().nullable(),
@@ -58,9 +39,62 @@ export const paymentInput = z.object({
 export const expenseInput = z.object({
   companyId: uuid.optional().nullable(),
   categoryAccountId: uuid,
-  description: z.string().min(1).max(500),
+  description: z.string().trim().min(1).max(500),
+  vendor: z.string().max(200).optional().nullable(),
+  /** Net amount, before KDV. */
   amountMinor: moneyMinor.refine((v) => v > 0, "Amount must be positive"),
+  taxEnabled: z.boolean().default(false),
+  taxRatePct: z.number().min(0).max(100).default(0),
+  method: z.enum(paymentMethods).default("BANK"),
   spentAt: isoDate,
   billable: z.boolean().default(false),
   receiptUrl: z.string().optional().nullable(),
+  notes: z.string().max(2000).optional().nullable(),
+});
+
+export const recurringCycles = [
+  "WEEKLY",
+  "MONTHLY",
+  "QUARTERLY",
+  "SEMI_ANNUAL",
+  "YEARLY",
+  "EVERY_N_MONTHS",
+] as const;
+
+const recurringFields = {
+  name: z.string().trim().min(1).max(200),
+  vendor: z.string().max(200).optional().nullable(),
+  categoryAccountId: uuid,
+  companyId: uuid.optional().nullable(),
+  cycle: z.enum(recurringCycles).default("MONTHLY"),
+  intervalCount: z.number().int().min(1).max(60).default(1),
+  endDate: isoDate.optional().nullable(),
+  method: z.enum(paymentMethods).default("BANK"),
+  taxEnabled: z.boolean().default(false),
+  taxRatePct: z.number().min(0).max(100).default(0),
+  isActive: z.boolean().default(true),
+  notes: z.string().max(2000).optional().nullable(),
+};
+
+export const recurringExpenseInput = z.object({
+  ...recurringFields,
+  startDate: isoDate,
+  /** Net price per billing date at the start. */
+  amountMinor: moneyMinor.refine((v) => v > 0, "Amount must be positive"),
+});
+
+/** Plan details; prices change through rates instead. */
+export const recurringExpenseUpdateInput = z.object({
+  id: uuid,
+  ...recurringFields,
+  startDate: isoDate,
+});
+
+export const recurringRateInput = z.object({
+  recurringExpenseId: uuid,
+  effectiveFrom: isoDate,
+  amountMinor: moneyMinor.refine((v) => v > 0, "Amount must be positive"),
+  note: z.string().max(500).optional().nullable(),
+  /** Also re-post expenses already generated on or after effectiveFrom. */
+  applyToGenerated: z.boolean().default(true),
 });

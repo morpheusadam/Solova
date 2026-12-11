@@ -7,10 +7,12 @@ import { companyRouter } from "~/server/api/routers/company";
 import { contactRouter } from "~/server/api/routers/contact";
 import { contractRouter } from "~/server/api/routers/contract";
 import { dashboardRouter } from "~/server/api/routers/dashboard";
+import { documentRouter } from "~/server/api/routers/document";
 import { listRouter } from "~/server/api/routers/list";
 import { noteRouter } from "~/server/api/routers/note";
 import { productRouter } from "~/server/api/routers/product";
 import { projectRouter } from "~/server/api/routers/project";
+import { quotationRouter } from "~/server/api/routers/quotation";
 import { settingsRouter } from "~/server/api/routers/settings";
 import { taskRouter } from "~/server/api/routers/task";
 import { timeEntryRouter } from "~/server/api/routers/time-entry";
@@ -30,6 +32,8 @@ export const appRouter = createTRPCRouter({
   note: noteRouter,
   timeEntry: timeEntryRouter,
   accounting: accountingRouter,
+  quotation: quotationRouter,
+  document: documentRouter,
   dashboard: dashboardRouter,
   settings: settingsRouter,
   user: userRouter,
