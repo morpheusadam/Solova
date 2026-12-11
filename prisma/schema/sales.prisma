@@ -96,6 +96,8 @@ model Quotation {
   status        QuotationStatus   @default(DRAFT)
   /// Master KDV switch; when off no line is taxed whatever its own setting.
   taxEnabled    Boolean           @default(true) @map("tax_enabled")
+  /// Branches quoted for; empty prints per-branch prices as "… / branch".
+  branchCount   Int?              @map("branch_count")
   subtotalMinor BigInt            @default(0) @map("subtotal_minor")
   discountMinor BigInt            @default(0) @map("discount_minor")
   taxMinor      BigInt            @default(0) @map("tax_minor")
@@ -171,6 +173,8 @@ model QuotationLine {
   amountMinor    BigInt           @default(0) @map("amount_minor")
   taxMinor       BigInt           @default(0) @map("tax_minor")
   translations   Json             @default("{}")
+  /// Price is per branch: multiplied by the quotation's branch count.
+  perBranch      Boolean          @default(false) @map("per_branch")
 
   @@index([sectionId])
   @@map("quotation_lines")
@@ -195,4 +199,51 @@ model DocumentTemplate {
 
   @@index([kind])
   @@map("document_templates")
+}
+
+/// Number of branches a contract covers, from a date on. The latest row on or
+/// before a billing date is what that billing charges per-branch items for.
+model ContractBranchCount {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  contractId    String   @map("contract_id") @db.Uuid
+  contract      Contract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  effectiveFrom DateTime @map("effective_from") @db.Date
+  count         Int
+  note          String?
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([contractId, effectiveFrom])
+  @@map("contract_branch_counts")
+}
+
+/// A recurring charge on a contract's billing schedule. Each billing date
+/// becomes a line on a draft invoice (one invoice per contract and date).
+model ContractBillingItem {
+  id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  contractId     String       @map("contract_id") @db.Uuid
+  contract       Contract     @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  position       Int          @default(0)
+  description    String
+  details        String?
+  unit           String?
+  quantity       Decimal      @default(1) @db.Decimal(12, 3)
+  unitPriceMinor BigInt       @default(0) @map("unit_price_minor")
+  discountPct    Decimal      @default(0) @map("discount_pct") @db.Decimal(5, 2)
+  perBranch      Boolean      @default(false) @map("per_branch")
+  cycle          BillingCycle @default(MONTHLY)
+  intervalCount  Int          @default(1) @map("interval_count")
+  /// First billing date; later ones repeat on the same day of the period.
+  startDate      DateTime     @map("start_date") @db.Date
+  endDate        DateTime?    @map("end_date") @db.Date
+  taxEnabled     Boolean      @default(true) @map("tax_enabled")
+  taxRatePct     Decimal      @default(20) @map("tax_rate_pct") @db.Decimal(5, 2)
+  translations   Json         @default("{}")
+  isActive       Boolean      @default(true) @map("is_active")
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  invoiceLines InvoiceLine[]
+
+  @@index([contractId])
+  @@map("contract_billing_items")
 }

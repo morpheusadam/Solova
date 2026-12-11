@@ -73,7 +73,7 @@ function cycleText(plan: Pick<Plan, "cycle" | "intervalCount">) {
 // ── shared pickers ───────────────────────────────────────────────────────────
 
 function useExpenseLists() {
-  const { data: accounts } = api.accounting.accounts.useQuery();
+  const { data: accounts } = api.accounting.accountOptions.useQuery();
   const { data: companies } = api.company.list.useQuery({});
   const { data: settings } = api.settings.get.useQuery();
   return {

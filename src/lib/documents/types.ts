@@ -71,6 +71,8 @@ export interface DocLine {
   isIncluded: boolean;
   taxEnabled: boolean;
   taxRatePct: number;
+  /** Price is per branch: multiplied by the document's branch count. */
+  perBranch?: boolean;
   translations?: Translations<LineTextField> | null;
 }
 
@@ -133,6 +135,8 @@ export interface SalesDocInput extends DocText {
   dueDate?: DateLike;
   currencyCode: string;
   taxEnabled: boolean;
+  /** Branches covered; empty prints per-branch prices as "… / branch". */
+  branchCount?: number | null;
   sections: DocSection[];
   client: ClientProfile;
   /** Invoices: money received so far. */
@@ -157,6 +161,8 @@ export interface ContractDocInput {
   body?: string | null;
   translations?: Translations<"title" | "body"> | null;
   client: ClientProfile;
+  /** Branches the contract currently covers (prices per-branch lines). */
+  branchCount?: number | null;
   /** Scope & fees, copied from the linked quotation when there is one. */
   quotation?: {
     number: string;

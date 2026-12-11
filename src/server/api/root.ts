@@ -14,6 +14,7 @@ import { productRouter } from "~/server/api/routers/product";
 import { projectRouter } from "~/server/api/routers/project";
 import { quotationRouter } from "~/server/api/routers/quotation";
 import { settingsRouter } from "~/server/api/routers/settings";
+import { splitRouter } from "~/server/api/routers/split";
 import { taskRouter } from "~/server/api/routers/task";
 import { timeEntryRouter } from "~/server/api/routers/time-entry";
 import { userRouter } from "~/server/api/routers/user";
@@ -23,6 +24,7 @@ export const appRouter = createTRPCRouter({
   company: companyRouter,
   contact: contactRouter,
   contract: contractRouter,
+  split: splitRouter,
   project: projectRouter,
   product: productRouter,
   board: boardRouter,

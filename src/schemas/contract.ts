@@ -19,3 +19,45 @@ export const contractInput = z.object({
 });
 
 export type ContractInput = z.infer<typeof contractInput>;
+
+/** Cycles a contract can bill on (a recurring schedule). */
+export const contractBillingCycles = [
+  "WEEKLY",
+  "MONTHLY",
+  "QUARTERLY",
+  "SEMI_ANNUAL",
+  "YEARLY",
+  "EVERY_N_MONTHS",
+] as const;
+
+export const contractBillingItemInput = z.object({
+  id: uuid.optional(),
+  contractId: uuid,
+  description: z.string().trim().min(1, "Describe the charge").max(500),
+  details: z.string().max(4000).optional().nullable(),
+  unit: z.string().max(40).optional().nullable(),
+  quantity: z.number().min(0).max(1_000_000).default(1),
+  unitPriceMinor: moneyMinor,
+  discountPct: z.number().min(0).max(100).default(0),
+  perBranch: z.boolean().default(false),
+  cycle: z.enum(contractBillingCycles).default("MONTHLY"),
+  intervalCount: z.number().int().min(1).max(60).default(1),
+  startDate: isoDate,
+  endDate: isoDate.optional().nullable(),
+  taxEnabled: z.boolean().default(true),
+  taxRatePct: z.number().min(0).max(100).default(20),
+  isActive: z.boolean().default(true),
+});
+
+export const contractBranchCountInput = z.object({
+  contractId: uuid,
+  effectiveFrom: isoDate,
+  count: z.number().int().min(0).max(100_000),
+  note: z.string().max(500).optional().nullable(),
+});
+
+export const contractBillingSettingsInput = z.object({
+  id: uuid,
+  autoInvoice: z.boolean(),
+  splitTemplateId: uuid.optional().nullable(),
+});

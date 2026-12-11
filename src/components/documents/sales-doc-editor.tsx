@@ -3,6 +3,7 @@
 import {
   ArrowDown,
   ArrowUp,
+  Building2,
   ChevronDown,
   ChevronUp,
   Copy,
@@ -69,6 +70,10 @@ export interface SalesEditorState {
   currencyCode: string;
   language: DocLang;
   taxEnabled: boolean;
+  /** Number of branches; "" = not specified (per-branch prices print "/ branch"). */
+  branchCount: string;
+  /** Invoices: how payments are split ("" = contract's / default). */
+  splitTemplateId: string | null;
   templateId: string | null;
   title: string;
   subtitle: string;
@@ -102,8 +107,15 @@ export function blankLine(defaults: { taxEnabled: boolean; taxRatePct: number })
     isIncluded: false,
     taxEnabled: defaults.taxEnabled,
     taxRatePct: defaults.taxRatePct,
+    perBranch: false,
     translations: {},
   };
+}
+
+/** "" → null, else a whole number ≥ 1. */
+export function parseBranchCount(value: string): number | null {
+  const n = Math.round(Number(value));
+  return value.trim() && Number.isFinite(n) && n >= 1 ? n : null;
 }
 
 export function blankSection(
@@ -142,6 +154,7 @@ export function sectionsToEditor(sections: DocSection[]): EditorSection[] {
       periodText: l.periodText ?? "",
       startDate: toInput(l.startDate),
       endDate: toInput(l.endDate),
+      perBranch: l.perBranch ?? false,
       translations: l.translations ?? {},
     })),
   }));
@@ -176,6 +189,7 @@ export function editorToSections(sections: EditorSection[]) {
           isIncluded: l.isIncluded,
           taxEnabled: l.taxEnabled,
           taxRatePct: l.taxRatePct,
+          perBranch: l.perBranch ?? false,
           translations: l.translations ?? {},
         })),
     }))
@@ -217,6 +231,7 @@ export function editorToDocInput(
     dueDate: kind === "INVOICE" ? state.dueDate || null : null,
     currencyCode: state.currencyCode || "USD",
     taxEnabled: state.taxEnabled,
+    branchCount: parseBranchCount(state.branchCount),
     title: state.title,
     subtitle: state.subtitle,
     subject: state.subject,
@@ -342,10 +357,24 @@ export function SalesDocEditor({
   };
   const [bulkRate, setBulkRate] = useState<number | null>(null);
 
+  const branchCount = parseBranchCount(state.branchCount);
+  const hasPerBranch = state.sections.some((s) => s.lines.some((l) => l.perBranch));
   const totals = useMemo(
-    () => computeTotals(state.sections as unknown as DocSection[], state.taxEnabled),
-    [state.sections, state.taxEnabled],
+    () => computeTotals(state.sections as unknown as DocSection[], state.taxEnabled, branchCount),
+    [state.sections, state.taxEnabled, branchCount],
   );
+  // Without a branch count: what one branch adds (priced for 2 minus for 1).
+  const perBranchTotal = useMemo(
+    () =>
+      totals.branchesOpen
+        ? computeTotals(state.sections as unknown as DocSection[], state.taxEnabled, 2).totalMinor -
+          totals.totalMinor
+        : 0,
+    [totals, state.sections, state.taxEnabled],
+  );
+  const { data: splitTemplates } = api.split.templates.useQuery(undefined, {
+    enabled: kind === "INVOICE",
+  });
   const fmt = (minor: number) =>
     new Intl.NumberFormat(settings?.locale ?? "en-US", {
       minimumFractionDigits: 0,
@@ -501,6 +530,48 @@ export function SalesDocEditor({
               </SelectContent>
             </Select>
           </Field>
+          <Field
+            id="docBranches"
+            label="Branches"
+            hint={
+              hasPerBranch
+                ? branchCount
+                  ? `Per-branch lines are charged × ${branchCount}.`
+                  : "Empty: per-branch lines print as “… / branch”."
+                : "Mark a line “per branch” to price it by branch."
+            }
+          >
+            <Input
+              id="docBranches"
+              type="number"
+              min={1}
+              step={1}
+              inputMode="numeric"
+              placeholder="Not specified"
+              value={state.branchCount}
+              onChange={(e) => set("branchCount", e.target.value)}
+            />
+          </Field>
+          {kind === "INVOICE" ? (
+            <Field id="docSplit" label="Payment split" hint="How money received for this invoice is shared.">
+              <Select
+                value={state.splitTemplateId ?? "auto"}
+                onValueChange={(v) => set("splitTemplateId", v === "auto" ? null : v)}
+              >
+                <SelectTrigger id="docSplit">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="auto">Contract&apos;s or default split</SelectItem>
+                  {splitTemplates?.map((t) => (
+                    <SelectItem key={t.id} value={t.id}>
+                      {t.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+          ) : null}
           <div className="sm:col-span-2">
             <Field id="docTemplate" label="Layout">
               <Select
@@ -621,6 +692,7 @@ export function SalesDocEditor({
           factor={factor}
           currency={state.currencyCode}
           docTaxEnabled={state.taxEnabled}
+          branchCount={branchCount}
           lineDefaults={lineDefaults}
           products={products ?? []}
           lang={editLang}
@@ -678,12 +750,26 @@ export function SalesDocEditor({
             Total ({state.currencyCode})
           </dt>
           <dd className="border-t border-line pt-2 text-end text-lg font-semibold tabular-nums text-ink">
-            {fmt(totals.totalMinor)}
+            {totals.branchesOpen ? (
+              <>
+                {totals.totalMinor - perBranchTotal !== 0 ? `${fmt(totals.totalMinor - perBranchTotal)} + ` : ""}
+                {fmt(perBranchTotal)} <span className="text-sm font-normal text-ink-subtle">/ branch</span>
+              </>
+            ) : (
+              fmt(totals.totalMinor)
+            )}
           </dd>
+          {totals.branchesOpen ? (
+            <dd className="col-span-2 text-end text-sm text-ink-subtle">
+              Subtotal and KDV above are for one branch. Set the number of branches to total it.
+            </dd>
+          ) : branchCount && hasPerBranch ? (
+            <dd className="col-span-2 text-end text-sm text-ink-subtle">For {branchCount} branches.</dd>
+          ) : null}
           {totals.recurring.map((r) => (
             <FragmentRow
               key={`${r.cycle}${r.intervalCount}`}
-              label={`Recurring · ${cycleLabel(r.cycle, r.intervalCount, "EN")}`}
+              label={`Recurring · ${cycleLabel(r.cycle, r.intervalCount, "EN")}${r.perBranch ? " per branch" : ""}`}
               value={fmt(r.totalMinor)}
               muted
             />
@@ -768,6 +854,7 @@ function SectionEditor({
   factor,
   currency,
   docTaxEnabled,
+  branchCount,
   lineDefaults,
   products,
   lang,
@@ -784,6 +871,7 @@ function SectionEditor({
   factor: number;
   currency: string;
   docTaxEnabled: boolean;
+  branchCount: number | null;
   lineDefaults: { taxEnabled: boolean; taxRatePct: number };
   products: Product[];
   lang: DocLang;
@@ -942,6 +1030,7 @@ function SectionEditor({
             factor={factor}
             currency={currency}
             docTaxEnabled={docTaxEnabled}
+            branchCount={branchCount}
             lang={lang}
             baseLang={baseLang}
             fmt={fmt}
@@ -1028,6 +1117,7 @@ function LineEditor({
   factor,
   currency,
   docTaxEnabled,
+  branchCount,
   lang,
   baseLang,
   fmt,
@@ -1042,6 +1132,7 @@ function LineEditor({
   factor: number;
   currency: string;
   docTaxEnabled: boolean;
+  branchCount: number | null;
   lang: DocLang;
   baseLang: DocLang;
   fmt: (minor: number) => string;
@@ -1056,7 +1147,7 @@ function LineEditor({
     line.details || line.unit || line.discountPct || line.startDate || line.endDate || line.periodText || line.isIncluded,
   );
   const [open, setOpen] = useState(hasExtras);
-  const amounts = computeLine(line, docTaxEnabled);
+  const amounts = computeLine(line, docTaxEnabled, branchCount);
   const text = (field: "description" | "details" | "unit" | "periodText") =>
     tr.read(line[field], line.translations, field);
   const setText = (field: "description" | "details" | "unit" | "periodText", value: string) =>
@@ -1137,6 +1228,11 @@ function LineEditor({
             ) : (
               <>
                 {fmt(amounts.netMinor)}
+                {line.perBranch ? (
+                  <span className="text-xs font-normal text-ink-subtle">
+                    {branchCount ? ` ×${branchCount}` : " / branch"}
+                  </span>
+                ) : null}
                 {amounts.taxMinor ? (
                   <div className="text-xs font-normal text-ink-subtle">+{fmt(amounts.taxMinor)} KDV</div>
                 ) : null}
@@ -1144,6 +1240,17 @@ function LineEditor({
             )}
           </div>
           <div className="flex justify-end">
+            <Button
+              variant="ghost"
+              size="iconSm"
+              aria-label="Price per branch"
+              title={line.perBranch ? "Priced per branch — click for a fixed price" : "Price per branch"}
+              aria-pressed={Boolean(line.perBranch)}
+              className={cn(line.perBranch && "bg-primary/15 text-ink")}
+              onClick={() => onChange({ ...line, perBranch: !line.perBranch })}
+            >
+              <Building2 aria-hidden />
+            </Button>
             <Button
               variant="ghost"
               size="iconSm"
@@ -1230,6 +1337,13 @@ function LineEditor({
               />
             </Field>
           </div>
+          <label className="flex items-center gap-2.5 self-end pb-2 text-md text-ink">
+            <Switch
+              checked={Boolean(line.perBranch)}
+              onCheckedChange={(v) => onChange({ ...line, perBranch: v })}
+            />
+            Price per branch
+          </label>
           <label className="flex items-center gap-2.5 self-end pb-2 text-md text-ink">
             <Switch
               checked={line.isIncluded}

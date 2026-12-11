@@ -3,6 +3,7 @@ import { marked } from "marked";
 import { computeLine, computeTotals, lineIsTaxed } from "./calc";
 import {
   allPricesNote,
+  branchCountText,
   currencyShort,
   cycleLabel,
   formatDocAmount,
@@ -57,6 +58,9 @@ export interface LineView {
   isIncluded: boolean;
   isRecurring: boolean;
   cycle: string;
+  isPerBranch: boolean;
+  /** "5 branches × 100" when the branch count is known. */
+  branchNote: string;
 }
 
 export interface SectionView {
@@ -97,6 +101,9 @@ export interface TotalsView {
   balance: string;
   hasPayments: boolean;
   totalMinor: number;
+  /** Per-branch lines without a branch count: totals read "… + 100 / branch". */
+  branchesOpen: boolean;
+  branchNote: string;
 }
 
 export interface DocumentContext {
@@ -147,17 +154,20 @@ function periodText(line: DocSection["lines"][number], lang: DocLang): string {
 
 export function buildSections(
   sections: DocSection[],
-  opts: { lang: DocLang; currency: string; taxEnabled: boolean; t: DocLabels },
+  opts: { lang: DocLang; currency: string; taxEnabled: boolean; t: DocLabels; branchCount?: number | null },
 ): SectionView[] {
-  const { lang, currency, taxEnabled, t } = opts;
+  const { lang, currency, taxEnabled, t, branchCount } = opts;
+  const branchesKnown = Boolean(branchCount && branchCount > 0);
   const money = (minor: number) => formatDocAmount(minor, currency, lang);
   const lastStandard = sections.map((s) => s.kind).lastIndexOf("STANDARD");
 
   return sections
     .map((section, index): SectionView => {
       const lines = section.lines.map((line, i): LineView => {
-        const a = computeLine(line, taxEnabled);
+        const a = computeLine(line, taxEnabled, branchCount);
         const isRecurring = line.cycle !== "ONE_TIME";
+        const isPerBranch = Boolean(line.perBranch) && !line.isIncluded;
+        const perBranchOpen = isPerBranch && !branchesKnown;
         const suffix = priceSuffix(
           line.cycle,
           pickText(line.unit, line.translations, "unit", lang),
@@ -165,7 +175,8 @@ export function buildSections(
         );
         const amount = line.isIncluded
           ? t.included
-          : `${money(a.netMinor)}${suffix ? ` ${suffix}` : ""}`;
+          : `${money(a.netMinor)}${perBranchOpen ? ` / ${t.branch}` : ""}${suffix ? ` ${suffix}` : ""}`;
+        const perBranchUnit = computeLine(line, taxEnabled, 1).netMinor;
         return {
           marker: section.kind === "OPTIONAL" ? optionMarker(i, lang) : String(i + 1),
           description: pickText(line.description, line.translations, "description", lang),
@@ -184,6 +195,11 @@ export function buildSections(
           isIncluded: line.isIncluded,
           isRecurring,
           cycle: cycleLabel(line.cycle, line.intervalCount, lang),
+          isPerBranch,
+          branchNote:
+            isPerBranch && branchesKnown
+              ? `${branchCountText(branchCount!, lang)} × ${money(perBranchUnit)}`
+              : "",
         };
       });
 
@@ -198,7 +214,7 @@ export function buildSections(
             : "";
       const title = pickText(section.title, section.translations, "title", lang);
       const subtotal = section.lines.reduce(
-        (s, l) => s + computeLine(l, taxEnabled).netMinor,
+        (s, l) => s + computeLine(l, taxEnabled, branchCount).netMinor,
         0,
       );
 
@@ -231,35 +247,60 @@ export function buildSections(
 
 function totalsView(
   sections: DocSection[],
-  opts: { lang: DocLang; currency: string; taxEnabled: boolean; t: DocLabels; paidMinor?: number },
+  opts: {
+    lang: DocLang;
+    currency: string;
+    taxEnabled: boolean;
+    t: DocLabels;
+    paidMinor?: number;
+    branchCount?: number | null;
+  },
 ): TotalsView {
-  const { lang, currency, taxEnabled, t } = opts;
-  const money = (minor: number) => formatDocAmount(minor, currency, lang);
-  const totals = computeTotals(sections, taxEnabled);
+  const { lang, currency, taxEnabled, t, branchCount } = opts;
+  const totals = computeTotals(sections, taxEnabled, branchCount);
+  // Without a branch count, split each figure into its fixed part and its
+  // per-branch part: priced for 1 and for 2 branches, the difference is
+  // what one branch adds.
+  const two = totals.branchesOpen ? computeTotals(sections, taxEnabled, 2) : null;
+  const plain = (minor: number) => formatDocAmount(minor, currency, lang);
+  const split = (one: number, twice: number | undefined) => {
+    if (twice === undefined) return plain(one);
+    const perBranch = twice - one;
+    const fixed = one - perBranch;
+    if (perBranch === 0) return plain(one);
+    const tail = `${plain(perBranch)} / ${t.branch}`;
+    return fixed === 0 ? tail : `${plain(fixed)} + ${tail}`;
+  };
+  const money = plain;
   const paid = opts.paidMinor ?? 0;
   return {
     hasLines: sections.some((s) => s.kind === "STANDARD" && s.lines.length > 0),
     hasDiscount: totals.discountMinor > 0,
     hasTax: totals.taxes.length > 0,
-    gross: money(totals.grossMinor),
-    discount: money(totals.discountMinor),
-    subtotal: money(totals.subtotalMinor),
-    tax: money(totals.taxMinor),
-    total: money(totals.totalMinor),
-    taxes: totals.taxes.map((b) => ({
-      label: `${t.taxShort} ${formatPct(b.ratePct, lang)}`,
-      base: money(b.baseMinor),
-      amount: money(b.taxMinor),
-    })),
+    gross: split(totals.grossMinor, two?.grossMinor),
+    discount: split(totals.discountMinor, two?.discountMinor),
+    subtotal: split(totals.subtotalMinor, two?.subtotalMinor),
+    tax: split(totals.taxMinor, two?.taxMinor),
+    total: split(totals.totalMinor, two?.totalMinor),
+    taxes: totals.taxes.map((b) => {
+      const other = two?.taxes.find((x) => x.ratePct === b.ratePct);
+      return {
+        label: `${t.taxShort} ${formatPct(b.ratePct, lang)}`,
+        base: split(b.baseMinor, other?.baseMinor),
+        amount: split(b.taxMinor, other?.taxMinor),
+      };
+    }),
     recurring: totals.recurring.map((r) => ({
       label: cycleLabel(r.cycle, r.intervalCount, lang),
-      amount: money(r.totalMinor),
+      amount: `${money(r.totalMinor)}${r.perBranch ? ` / ${t.branch}` : ""}`,
     })),
     hasRecurring: totals.recurring.length > 0,
     paid: money(paid),
     balance: money(Math.max(totals.totalMinor - paid, 0)),
     hasPayments: paid > 0,
     totalMinor: totals.totalMinor,
+    branchesOpen: totals.branchesOpen,
+    branchNote: totals.branchesOpen ? t.branchesOpenNote : "",
   };
 }
 
@@ -277,7 +318,8 @@ function salesContext(
   const text = (field: "title" | "subtitle" | "subject" | "notes" | "terms" | "footerNote") =>
     pickText(input[field], input.translations, field, lang);
   const isQuote = input.kind === "QUOTATION";
-  const common = { lang, currency, taxEnabled: input.taxEnabled, t };
+  const common = { lang, currency, taxEnabled: input.taxEnabled, t, branchCount: input.branchCount };
+  const branches = input.branchCount && input.branchCount > 0 ? input.branchCount : null;
 
   return {
     lang: lang.toLowerCase(),
@@ -307,6 +349,8 @@ function salesContext(
       currency,
       currencyLabel: currencyShort(currency, lang),
       quotationNumber: input.quotationNumber ?? "",
+      branchCount: branches ?? "",
+      branches: branches ? branchCountText(branches, lang) : "",
     },
     sections: buildSections(input.sections, common),
     hasSections: input.sections.some((s) => s.lines.length > 0),
@@ -324,7 +368,7 @@ function contractContext(
   const body = pickText(input.body, input.translations, "body", lang);
   const sections = input.quotation?.sections ?? [];
   const taxEnabled = input.quotation?.taxEnabled ?? false;
-  const common = { lang, currency, taxEnabled, t };
+  const common = { lang, currency, taxEnabled, t, branchCount: input.branchCount };
   const money = (minor: number | null | undefined) =>
     minor ? formatDocAmount(minor, currency, lang) : "";
   const billing =

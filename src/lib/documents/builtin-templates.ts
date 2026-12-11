@@ -160,6 +160,7 @@ const SECTIONS = `  {{#each sections}}
         <td>
           <div class="line-title">{{description}}</div>
           {{#if details}}<div class="line-details">{{nl2br details}}</div>{{/if}}
+          {{#if branchNote}}<div class="line-details">{{branchNote}}</div>{{/if}}
         </td>
         <td>{{period}}</td>
         {{#if ../showQuantity}}<td class="c-num">{{quantity}}{{#if unit}} {{unit}}{{/if}}</td><td class="c-num">{{unitPrice}}</td>{{/if}}
@@ -185,7 +186,8 @@ const SECTIONS = `  {{#each sections}}
     </tfoot>
     {{/if}}
   </table>
-  {{/each}}`;
+  {{/each}}
+  {{#if totals.branchNote}}<p class="recurring-summary">{{totals.branchNote}}</p>{{/if}}`;
 
 const CLOSING = `  {{#if (or doc.notes doc.terms business.bankDetails)}}
   <div class="blocks">
@@ -215,6 +217,7 @@ ${MASTHEAD}
       {{#if doc.validUntil}}<tr><th>{{t.validUntil}}</th><td>{{doc.validUntil}}</td></tr>{{/if}}
       {{#if doc.dueDate}}<tr><th>{{t.dueDate}}</th><td>{{doc.dueDate}}</td></tr>{{/if}}
       {{#if doc.quotationNumber}}<tr><th>{{t.reference}}</th><td class="ltr">{{doc.quotationNumber}}</td></tr>{{/if}}
+      {{#if doc.branches}}<tr><th>{{t.branchesLabel}}</th><td>{{doc.branches}}</td></tr>{{/if}}
     </table>
   </section>
 

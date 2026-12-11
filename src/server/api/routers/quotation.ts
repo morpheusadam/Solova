@@ -13,6 +13,7 @@ import {
   quotationInput,
   type QuotationInput,
 } from "~/schemas/documents";
+import { generateContractInvoices } from "~/server/services/accounting/contract-billing";
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 import { sectionInclude, toDocSections } from "~/server/services/documents/load";
 import {
@@ -52,7 +53,8 @@ function header(input: QuotationInput) {
     footerNote: input.footerNote ?? null,
     internalNotes: input.internalNotes ?? null,
     translations: (input.translations ?? {}) as Prisma.InputJsonValue,
-    ...documentTotals(input.sections, input.taxEnabled),
+    branchCount: input.branchCount ?? null,
+    ...documentTotals(input.sections, input.taxEnabled, input.branchCount ?? null),
   };
 }
 
@@ -125,6 +127,7 @@ export const quotationRouter = createTRPCRouter({
       currencyCode: q.currencyCode,
       language: q.language,
       taxEnabled: q.taxEnabled,
+      branchCount: q.branchCount,
       templateId: q.templateId,
       title: q.title,
       subtitle: q.subtitle,
@@ -151,7 +154,7 @@ export const quotationRouter = createTRPCRouter({
       const settings = await tx.settings.findUniqueOrThrow({ where: { id: 1 } });
       const number = await nextQuotationNumber(tx, settings.quotationNumberFormat, input.issueDate);
       const q = await tx.quotation.create({ data: { ...header(input), number, status: "DRAFT" } });
-      await replaceQuotationSections(tx, q.id, input.sections, input.taxEnabled);
+      await replaceQuotationSections(tx, q.id, input.sections, input.taxEnabled, input.branchCount ?? null);
       return { id: q.id, number: q.number };
     }),
   ),
@@ -173,7 +176,7 @@ export const quotationRouter = createTRPCRouter({
           // Editing an expired offer (e.g. new validity date) makes it live again.
           data: { ...header(input.data), ...(q.status === "EXPIRED" ? { status: "SENT" } : {}) },
         });
-        await replaceQuotationSections(tx, q.id, input.data.sections, input.data.taxEnabled);
+        await replaceQuotationSections(tx, q.id, input.data.sections, input.data.taxEnabled, input.data.branchCount ?? null);
         return { id: q.id, number: q.number };
       }),
     ),
@@ -202,6 +205,7 @@ export const quotationRouter = createTRPCRouter({
           language: source.language,
           taxEnabled: source.taxEnabled,
           templateId: source.templateId,
+          branchCount: source.branchCount,
           title: source.title,
           subtitle: source.subtitle,
           subject: source.subject,
@@ -210,10 +214,10 @@ export const quotationRouter = createTRPCRouter({
           footerNote: source.footerNote,
           internalNotes: source.internalNotes,
           translations: source.translations ?? {},
-          ...documentTotals(sections, source.taxEnabled),
+          ...documentTotals(sections, source.taxEnabled, source.branchCount),
         },
       });
-      await replaceQuotationSections(tx, q.id, sections, source.taxEnabled);
+      await replaceQuotationSections(tx, q.id, sections, source.taxEnabled, source.branchCount);
       return { id: q.id, number: q.number };
     }),
   ),
@@ -295,16 +299,29 @@ export const quotationRouter = createTRPCRouter({
         }
       }
 
-      const billed = sections
+      const branchCount = input.branchCount ?? q.branchCount ?? null;
+      const picked = sections
         .map((s, i) => ({
           ...s,
           kind: "STANDARD" as const,
           lines: s.lines.filter((_, j) => chosen.has(`${i}.${j}`)),
         }))
         .filter((s) => s.lines.length > 0) as QuotationInput["sections"];
-      if (!billed.length) {
+      if (!picked.length) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "Pick at least one line." });
       }
+
+      // With a contract, recurring lines go on its billing schedule (billed
+      // every period with the branch count of the day); the first invoice
+      // keeps the one-time lines.
+      const isRecurring = (cycle: string) => !["ONE_TIME", "ON_DEMAND", "DAILY"].includes(cycle);
+      const schedule = input.createContract && input.scheduleRecurring;
+      const recurringLines = schedule ? picked.flatMap((s) => s.lines.filter((l) => isRecurring(l.cycle))) : [];
+      const billed = (
+        schedule
+          ? picked.map((s) => ({ ...s, lines: s.lines.filter((l) => !isRecurring(l.cycle)) }))
+          : picked
+      ).filter((s) => s.lines.length > 0);
 
       const settings = await tx.settings.findUniqueOrThrow({ where: { id: 1 } });
       let invoice: { id: string; invoiceNumber: string } | null = null;
@@ -313,7 +330,7 @@ export const quotationRouter = createTRPCRouter({
       if (input.createContract) {
         const lang = q.language as DocLang;
         const number = await nextContractNumber(tx, settings.contractNumberFormat, input.issueDate);
-        const totals = documentTotals(billed, q.taxEnabled);
+        const totals = documentTotals(picked, q.taxEnabled, branchCount);
         contract = await tx.contract.create({
           data: {
             companyId: q.companyId,
@@ -323,15 +340,39 @@ export const quotationRouter = createTRPCRouter({
             quotationId: q.id,
             startDate: input.issueDate,
             valueMinor: totals.totalMinor,
-            billingPeriod: "ONE_TIME",
-            status: "DRAFT",
+            billingPeriod: recurringLines.length ? "MONTHLY" : "ONE_TIME",
+            // Recurring billing starts right away; a contract without a
+            // schedule waits to be signed and activated.
+            status: recurringLines.length && input.activateContract ? "ACTIVE" : "DRAFT",
             body: DEFAULT_CLAUSES[lang],
+            billingItems: {
+              create: recurringLines.map((l, position) => ({
+                position,
+                description: l.description,
+                details: l.details ?? null,
+                unit: l.unit ?? null,
+                quantity: l.quantity,
+                unitPriceMinor: l.unitPriceMinor,
+                discountPct: l.discountPct,
+                perBranch: l.perBranch ?? false,
+                cycle: l.cycle,
+                intervalCount: l.intervalCount,
+                startDate: l.startDate ?? input.issueDate,
+                endDate: l.endDate ?? null,
+                taxEnabled: q.taxEnabled && l.taxEnabled,
+                taxRatePct: l.taxRatePct,
+                translations: (l.translations ?? {}) as Prisma.InputJsonValue,
+              })),
+            },
+            ...(branchCount
+              ? { branchCounts: { create: { effectiveFrom: input.issueDate, count: branchCount, note: `Accepted ${q.number}` } } }
+              : {}),
           },
           select: { id: true, number: true },
         });
       }
 
-      if (input.createInvoice) {
+      if (input.createInvoice && billed.length) {
         const invoiceNumber = await nextInvoiceNumber(tx, settings.invoiceNumberFormat, input.issueDate);
         const created = await tx.invoice.create({
           data: {
@@ -349,6 +390,7 @@ export const quotationRouter = createTRPCRouter({
             subject: q.subject,
             language: q.language,
             taxEnabled: q.taxEnabled,
+            branchCount,
             currencyCode: q.currencyCode,
             terms: q.terms,
             footerNote: q.footerNote,
@@ -364,18 +406,29 @@ export const quotationRouter = createTRPCRouter({
               }
               return out as Prisma.InputJsonValue;
             })(),
-            ...documentTotals(billed, q.taxEnabled),
+            ...documentTotals(billed, q.taxEnabled, branchCount),
           },
         });
-        await replaceInvoiceSections(tx, created.id, billed, q.taxEnabled);
+        await replaceInvoiceSections(tx, created.id, billed, q.taxEnabled, branchCount);
         invoice = { id: created.id, invoiceNumber: created.invoiceNumber };
       }
 
       await tx.quotation.update({
         where: { id: q.id },
-        data: { status: "ACCEPTED", decidedAt: new Date(), decisionNote: input.note ?? null },
+        data: {
+          status: "ACCEPTED",
+          decidedAt: new Date(),
+          decisionNote: input.note ?? null,
+          branchCount,
+        },
       });
-      return { id: q.id, number: q.number, invoice, contract };
+      return { id: q.id, number: q.number, invoice, contract, scheduled: recurringLines.length };
+    }).then(async (result) => {
+      // Bill the periods already due on the new contract's schedule.
+      if (result.contract && result.scheduled && input.activateContract) {
+        await generateContractInvoices(ctx.db, { contractId: result.contract.id });
+      }
+      return result;
     }),
   ),
 

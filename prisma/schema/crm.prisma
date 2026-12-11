@@ -128,10 +128,17 @@ model Contract {
   templateId         String?                @map("template_id") @db.Uuid
   template           DocumentTemplate?      @relation(fields: [templateId], references: [id], onDelete: SetNull)
   signedAt           DateTime?              @map("signed_at") @db.Date
+  /// Generate draft invoices from the billing items on each billing date.
+  autoInvoice        Boolean                @default(true) @map("auto_invoice")
+  /// Default split for payments of this contract's invoices.
+  splitTemplateId    String?                @map("split_template_id") @db.Uuid
+  splitTemplate      SplitTemplate?         @relation(fields: [splitTemplateId], references: [id], onDelete: SetNull)
   createdAt          DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime               @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  invoices Invoice[]
+  invoices     Invoice[]
+  branchCounts ContractBranchCount[]
+  billingItems ContractBillingItem[]
 
   @@index([companyId])
   @@index([status])

@@ -13,6 +13,7 @@ import {
   SquareKanban,
   StickyNote,
   Users,
+  Wallet,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -46,6 +47,10 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
       { href: "/accounting", label: "Accounting", icon: Calculator },
       { href: "/accounting/designer", label: "Document designer", icon: Palette },
     ],
+  },
+  {
+    label: "You",
+    items: [{ href: "/earnings", label: "My earnings", icon: Wallet }],
   },
   {
     label: "Team",
@@ -90,8 +95,10 @@ export function Wordmark({ className }: { className?: string }) {
   );
 }
 
-export function Sidebar() {
+/** `showEarnings`: the signed-in user is a partner who shares in payments. */
+export function Sidebar({ showEarnings = false }: { showEarnings?: boolean }) {
   const pathname = usePathname();
+  const groups = GROUPS.filter((g) => g.label !== "You" || showEarnings);
 
   return (
     <nav
@@ -103,7 +110,7 @@ export function Sidebar() {
       </Link>
 
       <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-3 pt-3 pb-3">
-        {GROUPS.map((group) => (
+        {groups.map((group) => (
           <div key={group.label}>
             <p className="mb-1 px-2.5 text-sm text-ink-subtle">{group.label}</p>
             <ul className="flex flex-col gap-0.5">

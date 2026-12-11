@@ -17,7 +17,9 @@ import {
   type Translations,
 } from "~/lib/documents/types";
 import { asNumber } from "~/lib/money";
+import { todayUtc } from "~/lib/recurrence";
 import { type Tx } from "~/server/db";
+import { currentBranchCount } from "~/server/services/accounting/contract-billing";
 
 /**
  * Reads quotations, invoices and contracts from the database into the plain
@@ -105,6 +107,7 @@ type DbLine = {
   isIncluded: boolean;
   taxEnabled: boolean;
   taxRatePct: Prisma.Decimal;
+  perBranch: boolean;
   translations: Prisma.JsonValue;
   productId?: string | null;
   sourceId?: string | null;
@@ -151,6 +154,7 @@ export function toDocSections(sections: DbSection[]): DocSection[] {
       isIncluded: l.isIncluded,
       taxEnabled: l.taxEnabled,
       taxRatePct: Number(l.taxRatePct),
+      perBranch: l.perBranch,
       translations: json<Translations<"description" | "details" | "unit" | "periodText">>(
         l.translations,
       ),
@@ -180,6 +184,7 @@ export async function loadQuotationDoc(db: Tx, id: string) {
     validUntil: q.validUntil,
     currencyCode: q.currencyCode,
     taxEnabled: q.taxEnabled,
+    branchCount: q.branchCount,
     title: q.title,
     subtitle: q.subtitle,
     subject: q.subject,
@@ -213,6 +218,7 @@ export async function loadInvoiceDoc(db: Tx, id: string) {
     dueDate: inv.dueDate,
     currencyCode: inv.currencyCode,
     taxEnabled: inv.taxEnabled,
+    branchCount: inv.branchCount,
     title: inv.title,
     subtitle: inv.subtitle,
     subject: inv.subject,
@@ -234,10 +240,43 @@ export async function loadContractDoc(db: Tx, id: string) {
     include: {
       company: true,
       quotation: { include: { sections: sectionInclude } },
+      billingItems: { where: { isActive: true }, orderBy: { position: "asc" } },
+      branchCounts: true,
     },
   });
   if (!c) throw new TRPCError({ code: "NOT_FOUND", message: "Contract not found." });
   const settings = await db.settings.findUnique({ where: { id: 1 } });
+  const branchCount = currentBranchCount(c.branchCounts, todayUtc(settings?.timezone ?? "UTC"));
+  // The contract's own billing schedule replaces the offer's recurring
+  // section (it holds today's prices).
+  const scheduled: DocSection | null = c.billingItems.length
+    ? {
+        kind: "RECURRING",
+        optionRule: "ANY",
+        lines: c.billingItems.map((i) => ({
+          description: i.description,
+          details: i.details,
+          unit: i.unit,
+          quantity: Number(i.quantity),
+          unitPriceMinor: asNumber(i.unitPriceMinor),
+          discountPct: Number(i.discountPct),
+          cycle: i.cycle,
+          intervalCount: i.intervalCount,
+          startDate: i.startDate.toISOString().slice(0, 10),
+          endDate: i.endDate ? i.endDate.toISOString().slice(0, 10) : null,
+          isIncluded: false,
+          taxEnabled: i.taxEnabled,
+          taxRatePct: Number(i.taxRatePct),
+          perBranch: i.perBranch,
+          translations: json<Translations<"description" | "details" | "unit" | "periodText">>(i.translations),
+        })),
+      }
+    : null;
+  const offerSections = c.quotation
+    ? toDocSections(c.quotation.sections).filter(
+        (s) => s.kind !== "OPTIONAL" && !(scheduled && s.kind === "RECURRING"),
+      )
+    : [];
   const input: ContractDocInput = {
     kind: "CONTRACT",
     number: c.number ?? "—",
@@ -254,15 +293,17 @@ export async function loadContractDoc(db: Tx, id: string) {
     body: c.body,
     translations: json<Translations<"title" | "body">>(c.translations),
     client: clientProfile(c.company),
-    quotation: c.quotation
-      ? {
-          number: c.quotation.number,
-          taxEnabled: c.quotation.taxEnabled,
-          // Optional extras stay out of a contract unless they were accepted
-          // (accepted lines become standard ones on the invoice, not here).
-          sections: toDocSections(c.quotation.sections).filter((s) => s.kind !== "OPTIONAL"),
-        }
-      : null,
+    branchCount,
+    // Optional extras stay out of a contract unless they were accepted
+    // (accepted lines become standard ones on the invoice, not here).
+    quotation:
+      c.quotation || scheduled
+        ? {
+            number: c.quotation?.number ?? "",
+            taxEnabled: c.quotation?.taxEnabled ?? c.billingItems.some((i) => i.taxEnabled),
+            sections: [...offerSections, ...(scheduled ? [scheduled] : [])],
+          }
+        : null,
   };
   return { input, language: c.language as DocLang, templateId: c.templateId, record: c };
 }

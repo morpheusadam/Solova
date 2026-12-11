@@ -25,6 +25,8 @@ export interface SavedSalesDoc {
   currencyCode: string;
   language: string;
   taxEnabled: boolean;
+  branchCount?: number | null;
+  splitTemplateId?: string | null;
   templateId: string | null;
   title: string | null;
   subtitle: string | null;
@@ -49,6 +51,8 @@ export function stateFromSaved(doc: SavedSalesDoc): SalesEditorState {
     currencyCode: doc.currencyCode,
     language: doc.language as DocLang,
     taxEnabled: doc.taxEnabled,
+    branchCount: doc.branchCount ? String(doc.branchCount) : "",
+    splitTemplateId: doc.splitTemplateId ?? null,
     templateId: doc.templateId,
     title: doc.title ?? "",
     subtitle: doc.subtitle ?? "",
@@ -100,6 +104,8 @@ export function useSalesDocState(
       currencyCode: company?.currencyCode ?? settings.baseCurrency,
       language: settings.docDefaultLanguage as DocLang,
       taxEnabled: settings.taxEnabledByDefault,
+      branchCount: "",
+      splitTemplateId: null,
       templateId: null,
       title: "",
       subtitle: "",

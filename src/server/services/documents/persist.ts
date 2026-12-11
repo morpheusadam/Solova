@@ -15,8 +15,13 @@ import { nextFromExisting, numberPattern } from "~/lib/documents/numbering";
 
 type SectionInput = QuotationInput["sections"][number];
 
-function lineData(line: SectionInput["lines"][number], index: number, taxEnabled: boolean) {
-  const amounts = computeLine(line, taxEnabled);
+function lineData(
+  line: SectionInput["lines"][number],
+  index: number,
+  taxEnabled: boolean,
+  branchCount: number | null,
+) {
+  const amounts = computeLine(line, taxEnabled, branchCount);
   return {
     position: index,
     description: line.description,
@@ -33,6 +38,7 @@ function lineData(line: SectionInput["lines"][number], index: number, taxEnabled
     isIncluded: line.isIncluded,
     taxEnabled: line.taxEnabled,
     taxRatePct: line.taxRatePct,
+    perBranch: line.perBranch ?? false,
     amountMinor: amounts.netMinor,
     taxMinor: amounts.taxMinor,
     translations: (line.translations ?? {}) as Prisma.InputJsonValue,
@@ -51,8 +57,12 @@ function sectionData(section: SectionInput, index: number) {
 }
 
 /** Header totals (STANDARD sections only). */
-export function documentTotals(sections: SectionInput[], taxEnabled: boolean) {
-  const t = computeTotals(sections as DocSection[], taxEnabled);
+export function documentTotals(
+  sections: SectionInput[],
+  taxEnabled: boolean,
+  branchCount: number | null,
+) {
+  const t = computeTotals(sections as DocSection[], taxEnabled, branchCount);
   return {
     subtotalMinor: t.subtotalMinor,
     discountMinor: t.discountMinor,
@@ -66,6 +76,7 @@ export async function replaceQuotationSections(
   quotationId: string,
   sections: SectionInput[],
   taxEnabled: boolean,
+  branchCount: number | null,
 ) {
   await tx.quotationSection.deleteMany({ where: { quotationId } });
   for (const [i, section] of sections.entries()) {
@@ -75,7 +86,7 @@ export async function replaceQuotationSections(
         quotationId,
         lines: {
           create: section.lines.map((line, j) => ({
-            ...lineData(line, j, taxEnabled),
+            ...lineData(line, j, taxEnabled, branchCount),
             productId: line.productId ?? null,
           })),
         },
@@ -89,6 +100,7 @@ export async function replaceInvoiceSections(
   invoiceId: string,
   sections: SectionInput[],
   taxEnabled: boolean,
+  branchCount: number | null,
 ) {
   await tx.invoiceSection.deleteMany({ where: { invoiceId } });
   for (const [i, section] of sections.entries()) {
@@ -98,7 +110,7 @@ export async function replaceInvoiceSections(
     if (section.lines.length) {
       await tx.invoiceLine.createMany({
         data: section.lines.map((line, j) => ({
-          ...lineData(line, j, taxEnabled),
+          ...lineData(line, j, taxEnabled, branchCount),
           invoiceId,
           sectionId: created.id,
           sourceType: line.productId ? ("PRODUCT" as const) : ("MANUAL" as const),

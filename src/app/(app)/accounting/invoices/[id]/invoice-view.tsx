@@ -5,12 +5,14 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 
+import { SplitEditor, splitIsValid } from "~/components/accounting/split-editor";
 import { DocWorkspace } from "~/components/documents/doc-workspace";
 import { INVOICE_BADGE } from "~/components/documents/status";
 import {
   editorText,
   editorToDocInput,
   editorToSections,
+  parseBranchCount,
   SalesDocEditor,
   type SalesEditorState,
 } from "~/components/documents/sales-doc-editor";
@@ -38,6 +40,7 @@ import { Skeleton } from "~/components/ui/skeleton";
 import { toast } from "~/components/ui/toast";
 import { type DocLang } from "~/lib/documents/types";
 import { minorUnitFactor } from "~/lib/money";
+import { type ShareInput } from "~/lib/split";
 import { paymentMethods } from "~/schemas/accounting";
 import { api } from "~/trpc/react";
 
@@ -114,6 +117,8 @@ export function InvoiceView({ id, companyId }: { id: string | null; companyId: s
       currencyCode: next.currencyCode,
       language: next.language,
       taxEnabled: next.taxEnabled,
+      branchCount: parseBranchCount(next.branchCount),
+      splitTemplateId: next.splitTemplateId,
       templateId: next.templateId,
       ...editorText(next),
       sections,
@@ -311,6 +316,7 @@ function PaymentDialog({
   const [paidAt, setPaidAt] = useState(new Date().toISOString().slice(0, 10));
   const [method, setMethod] = useState<(typeof paymentMethods)[number]>("BANK");
   const [reference, setReference] = useState("");
+  const [shares, setShares] = useState<ShareInput[] | null>(null);
   const create = api.accounting.createPayment.useMutation();
   const shown = amount || String(invoice.balance / factor);
 
@@ -318,6 +324,7 @@ function PaymentDialog({
     e.preventDefault();
     const amountMinor = Math.round(parseFloat(shown) * factor);
     if (!amountMinor || amountMinor <= 0) return toast.error("Enter a positive amount.");
+    if (!splitIsValid(shares)) return toast.error("The split adds up to more than 100%.");
     try {
       await create.mutateAsync({
         companyId: invoice.companyId,
@@ -326,8 +333,10 @@ function PaymentDialog({
         paidAt: new Date(paidAt),
         method,
         reference: reference || null,
+        shares: shares ?? undefined,
       });
       toast.success("Payment recorded");
+      setShares(null);
       await onDone();
       setAmount("");
       setReference("");
@@ -371,6 +380,15 @@ function PaymentDialog({
           <Field id="ipRef" label="Reference">
             <Input id="ipRef" value={reference} onChange={(e) => setReference(e.target.value)} />
           </Field>
+          <div className="sm:col-span-2">
+            <SplitEditor
+              invoiceId={invoice.id}
+              amountMinor={Math.round((parseFloat(shown) || 0) * factor)}
+              currency={invoice.currencyCode}
+              value={shares}
+              onChange={setShares}
+            />
+          </div>
           <DialogFooter className="sm:col-span-2">
             <Button variant="subtle" onClick={() => onOpenChange(false)}>
               Cancel

@@ -26,6 +26,14 @@ export const journalEntryInput = z.object({
   lines: z.array(journalLineInput).min(2, "At least two lines"),
 });
 
+export const shareInput = z.object({
+  partyId: uuid,
+  pct: z.number().min(0).max(100),
+});
+
+/** Explicit split for one payment; an empty list keeps it all for the company. */
+export const sharesInput = z.array(shareInput).max(20);
+
 export const paymentInput = z.object({
   companyId: uuid,
   invoiceId: uuid.optional().nullable(),
@@ -34,6 +42,8 @@ export const paymentInput = z.object({
   method: z.enum(paymentMethods).default("BANK"),
   reference: z.string().max(200).optional().nullable(),
   notes: z.string().max(2000).optional().nullable(),
+  /** Left out: the invoice's / contract's / default split applies. */
+  shares: sharesInput.optional(),
 });
 
 export const expenseInput = z.object({

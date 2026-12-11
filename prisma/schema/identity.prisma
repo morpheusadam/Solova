@@ -28,6 +28,7 @@ model User {
   assignmentsGiven CardAssignee[] @relation("assigner")
   timeEntries      TimeEntry[]
   auditEvents      AuditEvent[]
+  splitParty       SplitParty?
 
   @@map("users")
 }

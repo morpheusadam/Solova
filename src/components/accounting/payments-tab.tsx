@@ -3,6 +3,7 @@
 import { HandCoins, Plus } from "lucide-react";
 import { useState } from "react";
 
+import { SplitEditor, splitIsValid } from "~/components/accounting/split-editor";
 import { Field } from "~/components/shared/field";
 import { MoneyText, useMoney } from "~/components/shared/money";
 import { Button } from "~/components/ui/button";
@@ -18,9 +19,10 @@ import {
 } from "~/components/ui/select";
 import { Skeleton } from "~/components/ui/skeleton";
 import { toast } from "~/components/ui/toast";
-import { minorUnitFactor } from "~/lib/money";
+import { formatMinor, minorUnitFactor } from "~/lib/money";
+import { type ShareInput } from "~/lib/split";
 import { paymentMethods } from "~/schemas/accounting";
-import { api } from "~/trpc/react";
+import { api, type RouterOutputs } from "~/trpc/react";
 
 function PaymentCreateDialog({
   open,
@@ -40,6 +42,7 @@ function PaymentCreateDialog({
   const [paidAt, setPaidAt] = useState(new Date().toISOString().slice(0, 10));
   const [method, setMethod] = useState<(typeof paymentMethods)[number]>("BANK");
   const [reference, setReference] = useState("");
+  const [shares, setShares] = useState<ShareInput[] | null>(null);
 
   const { data: invoices } = api.accounting.invoices.useQuery(
     { companyId: companyId || undefined },
@@ -56,22 +59,29 @@ function PaymentCreateDialog({
     const amountMinor = Math.round(parseFloat(amount) * factor);
     if (!companyId) return toast.error("Pick a company.");
     if (!amountMinor || amountMinor <= 0) return toast.error("Enter a positive amount.");
+    if (!splitIsValid(shares)) return toast.error("The split adds up to more than 100%.");
     try {
-      await create.mutateAsync({
+      const result = await create.mutateAsync({
         companyId,
         invoiceId: invoiceId || null,
         amountMinor,
         paidAt: new Date(paidAt),
         method,
         reference: reference || null,
+        shares: shares ?? undefined,
       });
-      toast.success("Payment recorded — posted DR Bank / CR Accounts Receivable");
+      toast.success(
+        result.partnersMinor
+          ? `Payment recorded · ${formatMinor(result.partnersMinor, money.currency)} to partners, ${formatMinor(result.companyMinor ?? 0, money.currency)} company income`
+          : "Payment recorded — posted DR Bank / CR Accounts Receivable",
+      );
       await utils.accounting.invalidate();
       await utils.dashboard.invalidate();
       onOpenChange(false);
       setAmount("");
       setReference("");
       setInvoiceId("");
+      setShares(null);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not record payment");
     }
@@ -163,6 +173,15 @@ function PaymentCreateDialog({
             />
           </Field>
 
+          <div className="sm:col-span-2">
+            <SplitEditor
+              invoiceId={invoiceId || null}
+              amountMinor={Math.round((parseFloat(amount) || 0) * factor)}
+              currency={money.currency}
+              value={shares}
+              onChange={setShares}
+            />
+          </div>
           <DialogFooter className="sm:col-span-2">
             <Button variant="subtle" onClick={() => onOpenChange(false)}>
               Cancel
@@ -177,9 +196,66 @@ function PaymentCreateDialog({
   );
 }
 
+type PaymentRow = RouterOutputs["accounting"]["payments"][number];
+
+/** Changes how an already recorded payment was shared (the old split entry is reversed). */
+function ResplitDialog({ payment, onClose }: { payment: PaymentRow; onClose: () => void }) {
+  const utils = api.useUtils();
+  const money = useMoney();
+  const update = api.split.updatePaymentShares.useMutation();
+  const [shares, setShares] = useState<ShareInput[] | null>(
+    payment.shares.map((s) => ({ partyId: s.partyId, pct: s.pct })),
+  );
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent
+        title="Change the split"
+        description={`${payment.company.name} · ${formatMinor(payment.amountMinor, money.currency)} on ${new Date(payment.paidAt).toLocaleDateString()}. The ledger keeps the old split and its reversal.`}
+      >
+        <SplitEditor
+          invoiceId={payment.invoice?.id ?? null}
+          amountMinor={payment.amountMinor}
+          currency={money.currency}
+          value={shares}
+          onChange={setShares}
+        />
+        <DialogFooter>
+          <Button variant="subtle" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            loading={update.isPending}
+            disabled={!splitIsValid(shares)}
+            onClick={async () => {
+              try {
+                let next = shares;
+                if (!next) {
+                  const resolved = await utils.split.resolve.fetch({ invoiceId: payment.invoice?.id ?? null });
+                  next = resolved.shares;
+                }
+                await update.mutateAsync({ paymentId: payment.id, shares: next });
+                toast.success("Split updated");
+                await Promise.all([utils.accounting.invalidate(), utils.split.invalidate()]);
+                onClose();
+              } catch (error) {
+                toast.error(error instanceof Error ? error.message : "Could not update the split");
+              }
+            }}
+          >
+            Save split
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function PaymentsTab() {
   const { data: payments, isLoading } = api.accounting.payments.useQuery({ take: 100 });
   const [createOpen, setCreateOpen] = useState(false);
+  const [resplit, setResplit] = useState<PaymentRow | null>(null);
+  const { data: me } = api.user.me.useQuery();
+  const isAdmin = me?.role === "ADMIN";
 
   if (isLoading) return <Skeleton className="h-96" />;
 
@@ -221,6 +297,11 @@ export function PaymentsTab() {
                 <th scope="col" className="px-4 py-2.5 text-start font-medium">
                   Reference
                 </th>
+                {isAdmin ? (
+                  <th scope="col" className="px-4 py-2.5 text-start font-medium">
+                    Split
+                  </th>
+                ) : null}
               </tr>
             </thead>
             <tbody>
@@ -238,6 +319,27 @@ export function PaymentsTab() {
                     {p.invoice?.invoiceNumber ?? "—"}
                   </td>
                   <td className="px-4 py-2.5 text-ink-secondary">{p.reference ?? "—"}</td>
+                  {isAdmin ? (
+                  <td className="px-4 py-2.5">
+                    <button
+                      type="button"
+                      className="text-start text-sm text-ink-secondary hover:text-ink hover:underline"
+                      onClick={() => setResplit(p)}
+                      title="Change the split"
+                    >
+                      {p.shares.length ? (
+                        <>
+                          {p.shares.map((s) => `${s.name} ${s.pct}%`).join(" · ")}
+                          <span className="block text-xs text-ink-subtle">
+                            company <MoneyText minor={p.companyMinor} />
+                          </span>
+                        </>
+                      ) : (
+                        "All company"
+                      )}
+                    </button>
+                  </td>
+                  ) : null}
                 </tr>
               ))}
             </tbody>
@@ -246,6 +348,7 @@ export function PaymentsTab() {
       )}
 
       <PaymentCreateDialog open={createOpen} onOpenChange={setCreateOpen} />
+      {resplit ? <ResplitDialog payment={resplit} onClose={() => setResplit(null)} /> : null}
     </>
   );
 }

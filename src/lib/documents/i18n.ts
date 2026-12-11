@@ -40,6 +40,9 @@ const LABELS = {
     paid: "Paid",
     balanceDue: "Balance due",
     included: "Included",
+    branch: "branch",
+    branchesLabel: "Branches",
+    branchesOpenNote: "Prices marked “/ branch” are charged for each branch.",
     notes: "Notes",
     terms: "Terms & conditions",
     paymentDetails: "Payment details",
@@ -99,6 +102,9 @@ const LABELS = {
     paid: "Ödenen",
     balanceDue: "Kalan tutar",
     included: "Dahil",
+    branch: "şube",
+    branchesLabel: "Şube sayısı",
+    branchesOpenNote: "“/ şube” olarak belirtilen fiyatlar her şube için ayrı ücretlendirilir.",
     notes: "Notlar",
     terms: "Şartlar ve koşullar",
     paymentDetails: "Ödeme bilgileri",
@@ -158,6 +164,9 @@ const LABELS = {
     paid: "المدفوع",
     balanceDue: "المبلغ المتبقي",
     included: "مشمول",
+    branch: "فرع",
+    branchesLabel: "عدد الفروع",
+    branchesOpenNote: "الأسعار المذكورة «/ فرع» تُحتسب عن كل فرع.",
     notes: "ملاحظات",
     terms: "الشروط والأحكام",
     paymentDetails: "بيانات الدفع",
@@ -396,6 +405,18 @@ export function priceSuffix(
   if (cycle === "ON_DEMAND" && unit) return `/ ${unit}`;
   const word = words[lang][cycle];
   return word ? `/ ${word}` : "";
+}
+
+/** "5 branches", "5 şube", "5 فروع" (Arabic plural rules). */
+export function branchCountText(count: number, lang: DocLang): string {
+  if (lang === "TR") return `${count} şube`;
+  if (lang === "AR") {
+    if (count === 1) return "فرع واحد";
+    if (count === 2) return "فرعان";
+    if (count >= 3 && count <= 10) return `${count} فروع`;
+    return `${count} فرعًا`;
+  }
+  return `${count} ${count === 1 ? "branch" : "branches"}`;
 }
 
 /** Option markers for optional sections: a, b, c… or أ، ب، ج… */

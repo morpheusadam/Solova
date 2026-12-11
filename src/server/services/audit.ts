@@ -73,6 +73,8 @@ const HREF: Record<string, (row: any) => string | null> = {
   invoice: (r) => (r?.id ? `/accounting/invoices/${r.id}` : "/accounting?tab=invoices"),
   quotation: (r) => (r?.id ? `/accounting/quotations/${r.id}` : "/accounting?tab=quotations"),
   document: () => "/accounting/designer",
+  contract: (r) => (r?.id ? `/accounting/contracts/${r.id}` : "/accounting?tab=contracts"),
+  split: () => "/accounting?tab=splits",
   payment: () => "/accounting",
   expense: () => "/accounting?tab=expenses",
   account: () => "/accounting",

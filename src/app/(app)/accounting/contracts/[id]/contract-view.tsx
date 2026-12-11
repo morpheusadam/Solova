@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { ContractBillingPanel } from "~/components/accounting/contract-billing";
 import { DocWorkspace } from "~/components/documents/doc-workspace";
 import { LanguageSwitch } from "~/components/documents/doc-preview";
 import { CONTRACT_BADGE } from "~/components/documents/status";
@@ -312,6 +313,8 @@ export function ContractView({ id }: { id: string }) {
             </Select>
           </Field>
         </section>
+
+        <ContractBillingPanel contractId={id} />
 
         <section className="glass-card space-y-3 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">

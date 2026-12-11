@@ -21,6 +21,7 @@ import {
   editorText,
   editorToDocInput,
   editorToSections,
+  parseBranchCount,
   SalesDocEditor,
   type SalesEditorState,
 } from "~/components/documents/sales-doc-editor";
@@ -101,6 +102,7 @@ export function QuotationView({ id, companyId }: { id: string | null; companyId:
       currencyCode: next.currencyCode,
       language: next.language,
       taxEnabled: next.taxEnabled,
+      branchCount: parseBranchCount(next.branchCount),
       templateId: next.templateId,
       ...editorText(next),
       sections,
@@ -288,6 +290,16 @@ function AcceptDialog({
   const [createContract, setCreateContract] = useState(false);
   const [issueDate, setIssueDate] = useState(new Date().toISOString().slice(0, 10));
   const [note, setNote] = useState("");
+  const [branches, setBranches] = useState(quotation.branchCount ? String(quotation.branchCount) : "");
+  const [scheduleRecurring, setScheduleRecurring] = useState(true);
+  const [activateContract, setActivateContract] = useState(true);
+  const branchCount = parseBranchCount(branches);
+  const hasPerBranch = quotation.sections.some((s) => s.lines.some((l) => l.perBranch));
+  const isRecurring = (cycle: string) => !["ONE_TIME", "ON_DEMAND", "DAILY"].includes(cycle);
+  const recurringChosen = quotation.sections.some((s, i) =>
+    s.lines.some((l, j) => chosen.has(`${i}.${j}`) && isRecurring(l.cycle)),
+  );
+  const scheduling = createContract && scheduleRecurring && recurringChosen;
 
   function toggle(si: number, li: number, on: boolean) {
     const section = quotation.sections[si]!;
@@ -305,7 +317,9 @@ function AcceptDialog({
   let total = 0;
   quotation.sections.forEach((s, i) =>
     s.lines.forEach((l, j) => {
-      if (chosen.has(`${i}.${j}`)) total += computeLine(l, quotation.taxEnabled).totalMinor;
+      if (!chosen.has(`${i}.${j}`)) return;
+      if (scheduling && isRecurring(l.cycle)) return;
+      total += computeLine(l, quotation.taxEnabled, branchCount).totalMinor;
     }),
   );
 
@@ -318,9 +332,12 @@ function AcceptDialog({
         createContract,
         issueDate: new Date(`${issueDate}T00:00:00Z`),
         note: note || null,
+        branchCount,
+        scheduleRecurring,
+        activateContract,
       });
       toast.success(
-        `Accepted${result.invoice ? ` · draft invoice ${result.invoice.invoiceNumber}` : ""}${result.contract ? ` · contract ${result.contract.number}` : ""}`,
+        `Accepted${result.invoice ? ` · draft invoice ${result.invoice.invoiceNumber}` : ""}${result.contract ? ` · contract ${result.contract.number}` : ""}${result.scheduled ? ` · ${result.scheduled} recurring line(s) on the contract's billing schedule` : ""}`,
       );
       onOpenChange(false);
       await onAccepted(result);
@@ -348,12 +365,19 @@ function AcceptDialog({
               <ul className="space-y-1">
                 {s.lines.map((l, li) => {
                   const key = `${si}.${li}`;
-                  const amount = computeLine(l, quotation.taxEnabled);
+                  const amount = computeLine(l, quotation.taxEnabled, branchCount);
                   return (
                     <li key={key}>
                       <label className="flex cursor-pointer items-center gap-3 rounded-sm px-2 py-1.5 hover:bg-surface-hover">
                         <Checkbox checked={chosen.has(key)} onCheckedChange={(v) => toggle(si, li, v === true)} />
-                        <span className="flex-1 text-md text-ink">{l.description}</span>
+                        <span className="flex-1 text-md text-ink">
+                          {l.description}
+                          {l.perBranch ? (
+                            <span className="ms-2 text-sm text-ink-subtle">
+                              {branchCount ? `× ${branchCount} branches` : "per branch"}
+                            </span>
+                          ) : null}
+                        </span>
                         <span className="text-sm tabular-nums text-ink-secondary">
                           {l.isIncluded ? "Included" : (amount.totalMinor / factor).toLocaleString()}
                         </span>
@@ -366,8 +390,16 @@ function AcceptDialog({
           ))}
 
           <p className="text-end text-md font-semibold text-ink">
-            Invoice total: {(total / factor).toLocaleString()} {quotation.currencyCode}
+            First invoice: {(total / factor).toLocaleString()} {quotation.currencyCode}
+            {hasPerBranch && !branchCount ? (
+              <span className="ms-1 font-normal text-ink-subtle">(per-branch lines for 1 branch)</span>
+            ) : null}
           </p>
+          {scheduling ? (
+            <p className="text-end text-sm text-ink-subtle">
+              Recurring lines are billed by the contract on their own dates, at the contract&apos;s branch count.
+            </p>
+          ) : null}
 
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="flex items-center gap-2.5 text-md text-ink">
@@ -376,8 +408,45 @@ function AcceptDialog({
             </label>
             <label className="flex items-center gap-2.5 text-md text-ink">
               <Switch checked={createContract} onCheckedChange={setCreateContract} />
-              Create a draft contract
+              Create a contract
             </label>
+            {hasPerBranch || createContract ? (
+              <Field
+                id="acceptBranches"
+                label="Branches"
+                hint={
+                  createContract
+                    ? "Starts the contract's branch count; change it later on the contract."
+                    : "Per-branch lines are charged for this many branches."
+                }
+              >
+                <Input
+                  id="acceptBranches"
+                  type="number"
+                  min={1}
+                  step={1}
+                  placeholder={hasPerBranch ? "Required to bill per branch" : "Optional"}
+                  value={branches}
+                  onChange={(e) => setBranches(e.target.value)}
+                />
+              </Field>
+            ) : null}
+            {createContract && recurringChosen ? (
+              <>
+                <label className="flex items-center gap-2.5 text-md text-ink">
+                  <Switch checked={scheduleRecurring} onCheckedChange={setScheduleRecurring} />
+                  Bill recurring lines from the contract
+                </label>
+                <label className="flex items-center gap-2.5 text-md text-ink">
+                  <Switch
+                    checked={activateContract}
+                    disabled={!scheduleRecurring}
+                    onCheckedChange={setActivateContract}
+                  />
+                  Activate the contract (start billing)
+                </label>
+              </>
+            ) : null}
             <Field id="acceptDate" label="Invoice / contract date">
               <Input id="acceptDate" type="date" value={issueDate} onChange={(e) => setIssueDate(e.target.value)} />
             </Field>

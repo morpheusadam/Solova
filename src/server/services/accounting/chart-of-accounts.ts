@@ -62,6 +62,7 @@ const DEFAULT_CHART: AccountSeed[] = [
       { code: "5100", name: "Software", type: "EXPENSE", normalBalance: "DEBIT" },
       { code: "5200", name: "Hosting", type: "EXPENSE", normalBalance: "DEBIT" },
       { code: "5300", name: "Fees", type: "EXPENSE", normalBalance: "DEBIT" },
+      { code: "5500", name: "Partner Revenue Shares", type: "EXPENSE", normalBalance: "DEBIT" },
       { code: "5900", name: "Miscellaneous", type: "EXPENSE", normalBalance: "DEBIT" },
     ],
   },

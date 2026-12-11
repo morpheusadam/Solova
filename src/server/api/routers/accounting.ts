@@ -16,7 +16,10 @@ import {
 } from "~/schemas/accounting";
 import { uuid } from "~/schemas/common";
 import { invoiceDocInput, type InvoiceDocInput } from "~/schemas/documents";
-import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
+import { splitBase } from "~/lib/split";
+import { generateContractInvoicesThrottled } from "~/server/services/accounting/contract-billing";
+import { applyPaymentSplit, resolveSplit } from "~/server/services/accounting/splits";
+import { adminProcedure, createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 import {
   postExpense,
   postInvoiceIssued,
@@ -47,19 +50,28 @@ import {
 } from "~/server/services/accounting/reports";
 
 export const accountingRouter = createTRPCRouter({
-  // ── chart of accounts ─────────────────────────────────────────────────────
-  accounts: protectedProcedure.query(async ({ ctx }) => {
+  // ── chart of accounts (the ledger is admin-only: it shows partners' balances) ──
+  accounts: adminProcedure.query(async ({ ctx }) => {
     const accounts = await ctx.db.account.findMany({ orderBy: { code: "asc" } });
     return accounts;
   }),
 
-  createAccount: protectedProcedure.input(accountInput).mutation(({ ctx, input }) => {
+  /** Accounts to pick from (expense / revenue categories) — no partner accounts. */
+  accountOptions: protectedProcedure.query(({ ctx }) =>
+    ctx.db.account.findMany({
+      where: { isActive: true, splitParty: null },
+      orderBy: { code: "asc" },
+      select: { id: true, code: true, name: true, type: true, parentId: true },
+    }),
+  ),
+
+  createAccount: adminProcedure.input(accountInput).mutation(({ ctx, input }) => {
     const normalBalance =
       input.type === "ASSET" || input.type === "EXPENSE" ? "DEBIT" : "CREDIT";
     return ctx.db.account.create({ data: { ...input, normalBalance } });
   }),
 
-  updateAccount: protectedProcedure
+  updateAccount: adminProcedure
     .input(z.object({ id: uuid, name: z.string().min(1).max(200), isActive: z.boolean() }))
     .mutation(({ ctx, input }) =>
       ctx.db.account.update({
@@ -69,7 +81,7 @@ export const accountingRouter = createTRPCRouter({
     ),
 
   // ── journal ───────────────────────────────────────────────────────────────
-  journal: protectedProcedure
+  journal: adminProcedure
     .input(z.object({ page: z.number().int().min(1).default(1) }).optional())
     .query(async ({ ctx, input }) => {
       const page = input?.page ?? 1;
@@ -101,7 +113,7 @@ export const accountingRouter = createTRPCRouter({
       };
     }),
 
-  createJournalEntry: protectedProcedure
+  createJournalEntry: adminProcedure
     .input(journalEntryInput)
     .mutation(({ ctx, input }) =>
       ctx.db.$transaction((tx) =>
@@ -109,7 +121,7 @@ export const accountingRouter = createTRPCRouter({
       ),
     ),
 
-  reverseEntry: protectedProcedure.input(uuid).mutation(({ ctx, input }) =>
+  reverseEntry: adminProcedure.input(uuid).mutation(({ ctx, input }) =>
     ctx.db.$transaction((tx) => reverseJournalEntry(tx, input)),
   ),
 
@@ -117,6 +129,7 @@ export const accountingRouter = createTRPCRouter({
   invoices: protectedProcedure
     .input(z.object({ companyId: uuid.optional() }).optional())
     .query(async ({ ctx, input }) => {
+      await generateContractInvoicesThrottled(ctx.db);
       const invoices = await ctx.db.invoice.findMany({
         where: { companyId: input?.companyId },
         orderBy: [{ issueDate: "desc" }, { createdAt: "desc" }],
@@ -174,6 +187,8 @@ export const accountingRouter = createTRPCRouter({
       currencyCode: invoice.currencyCode,
       language: invoice.language,
       taxEnabled: invoice.taxEnabled,
+      branchCount: invoice.branchCount,
+      splitTemplateId: invoice.splitTemplateId,
       templateId: invoice.templateId,
       title: invoice.title,
       subtitle: invoice.subtitle,
@@ -204,7 +219,7 @@ export const accountingRouter = createTRPCRouter({
           status: "DRAFT",
         },
       });
-      await replaceInvoiceSections(tx, invoice.id, input.sections, input.taxEnabled);
+      await replaceInvoiceSections(tx, invoice.id, input.sections, input.taxEnabled, input.branchCount ?? null);
       return { id: invoice.id, invoiceNumber: invoice.invoiceNumber };
     }),
   ),
@@ -223,7 +238,7 @@ export const accountingRouter = createTRPCRouter({
           });
         }
         await tx.invoice.update({ where: { id: input.id }, data: invoiceHeader(input.data) });
-        await replaceInvoiceSections(tx, input.id, input.data.sections, input.data.taxEnabled);
+        await replaceInvoiceSections(tx, input.id, input.data.sections, input.data.taxEnabled, input.data.branchCount ?? null);
         return { id: invoice.id, invoiceNumber: invoice.invoiceNumber };
       }),
     ),
@@ -263,10 +278,12 @@ export const accountingRouter = createTRPCRouter({
           internalNotes: source.internalNotes,
           translations: source.translations ?? {},
           templateId: source.templateId,
-          ...documentTotals(sections, source.taxEnabled),
+          branchCount: source.branchCount,
+          splitTemplateId: source.splitTemplateId,
+          ...documentTotals(sections, source.taxEnabled, source.branchCount),
         },
       });
-      await replaceInvoiceSections(tx, invoice.id, sections, source.taxEnabled);
+      await replaceInvoiceSections(tx, invoice.id, sections, source.taxEnabled, source.branchCount);
       return { id: invoice.id, invoiceNumber };
     }),
   ),
@@ -281,6 +298,15 @@ export const accountingRouter = createTRPCRouter({
       }
       if (asNumber(invoice.totalMinor) <= 0) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "The invoice total is zero — add priced lines first." });
+      }
+      if (!invoice.branchCount) {
+        const perBranch = await tx.invoiceLine.count({ where: { invoiceId: invoice.id, perBranch: true } });
+        if (perBranch) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "This invoice has per-branch lines — set the number of branches before issuing it.",
+          });
+        }
       }
       await postInvoiceIssued(tx, {
         id: invoice.id,
@@ -341,10 +367,33 @@ export const accountingRouter = createTRPCRouter({
         take: input?.take ?? 50,
         include: {
           company: { select: { id: true, name: true } },
-          invoice: { select: { id: true, invoiceNumber: true } },
+          invoice: { select: { id: true, invoiceNumber: true, totalMinor: true, taxMinor: true } },
+          shares: { include: { party: { select: { id: true, name: true } } } },
         },
       });
-      return payments.map((p) => ({ ...p, amountMinor: asNumber(p.amountMinor) }));
+      return payments.map((p) => {
+        const amountMinor = asNumber(p.amountMinor);
+        const base = splitBase(
+          amountMinor,
+          p.invoice ? { totalMinor: asNumber(p.invoice.totalMinor), taxMinor: asNumber(p.invoice.taxMinor) } : null,
+        );
+        // Who earned what is for admins (and each partner's own page).
+        const visible = ctx.user.role === "ADMIN" ? p.shares : [];
+        const shares = visible.map((s) => ({
+          partyId: s.partyId,
+          name: s.party.name,
+          pct: Number(s.pct),
+          amountMinor: asNumber(s.amountMinor),
+        }));
+        return {
+          ...p,
+          invoice: p.invoice ? { id: p.invoice.id, invoiceNumber: p.invoice.invoiceNumber } : null,
+          amountMinor,
+          baseMinor: base,
+          shares,
+          companyMinor: ctx.user.role === "ADMIN" ? base - shares.reduce((s, x) => s + x.amountMinor, 0) : null,
+        };
+      });
     }),
 
   createPayment: protectedProcedure.input(paymentInput).mutation(({ ctx, input }) =>
@@ -367,8 +416,15 @@ export const accountingRouter = createTRPCRouter({
         paidAt: input.paidAt,
         method: input.method,
       });
+      const shares = input.shares ?? (await resolveSplit(tx, input.invoiceId)).shares;
+      const split = shares.length ? await applyPaymentSplit(tx, payment.id, shares) : null;
       if (input.invoiceId) await refreshInvoiceStatus(tx, input.invoiceId);
-      return payment;
+      return {
+        id: payment.id,
+        amountMinor: asNumber(payment.amountMinor),
+        partnersMinor: split ? split.parties.reduce((s, p) => s + p.amountMinor, 0) : 0,
+        companyMinor: split ? split.companyMinor : null,
+      };
     }),
   ),
 
@@ -609,7 +665,29 @@ export const accountingRouter = createTRPCRouter({
 
   balanceSheet: protectedProcedure
     .input(z.object({ asOf: z.coerce.date() }))
-    .query(({ ctx, input }) => balanceSheet(ctx.db, input)),
+    .query(async ({ ctx, input }) => {
+      const sheet = await balanceSheet(ctx.db, input);
+      if (ctx.user.role === "ADMIN") return sheet;
+      // Members see what is owed to partners as one line, not per person.
+      const partnerAccounts = new Set(
+        (await ctx.db.splitParty.findMany({ select: { payableAccountId: true } })).map((p) => p.payableAccountId),
+      );
+      const partners = sheet.liabilities.filter((a) => partnerAccounts.has(a.accountId));
+      if (!partners.length) return sheet;
+      return {
+        ...sheet,
+        liabilities: [
+          ...sheet.liabilities.filter((a) => !partnerAccounts.has(a.accountId)),
+          {
+            accountId: "partners",
+            code: "23xx",
+            name: "Owed to partners",
+            type: "LIABILITY",
+            balanceMinor: partners.reduce((s, a) => s + a.balanceMinor, 0),
+          },
+        ],
+      };
+    }),
 
   income: protectedProcedure
     .input(z.object({ from: z.coerce.date(), groupBy: z.enum(["month", "company"]) }))
@@ -636,7 +714,9 @@ function invoiceHeader(input: InvoiceDocInput) {
     footerNote: input.footerNote ?? null,
     internalNotes: input.internalNotes ?? null,
     translations: (input.translations ?? {}) as Prisma.InputJsonValue,
-    ...documentTotals(input.sections, input.taxEnabled),
+    branchCount: input.branchCount ?? null,
+    splitTemplateId: input.splitTemplateId ?? null,
+    ...documentTotals(input.sections, input.taxEnabled, input.branchCount ?? null),
   };
 }
 

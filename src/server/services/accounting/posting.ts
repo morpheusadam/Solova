@@ -18,6 +18,10 @@ import { type Tx } from "~/server/db";
  *  expense paid     → DR expense category account  / CR Bank (1110) or Cash (1100)
  *                     + DR VAT Receivable (1300) for KDV paid on the expense
  *  expense edited   → the old entry is reversed and a new one posted
+ *  revenue shared   → DR Partner Revenue Shares (5500) / CR each partner's
+ *                     payable (23xx) — the partners' part of a payment, net of
+ *                     KDV; what remains is the company's income
+ *  partner paid out → DR the partner's payable / CR Bank (1110) or Cash (1100)
  */
 
 export const ACCOUNT_CODES = {
@@ -30,6 +34,7 @@ export const ACCOUNT_CODES = {
   ownersEquity: "3100",
   serviceRevenue: "4100",
   productSales: "4200",
+  partnerShares: "5500",
   expenseMisc: "5900",
 } as const;
 
@@ -219,6 +224,79 @@ export async function reverseExpenseEntry(tx: Tx, expenseId: string, memo: strin
   for (const entry of entries) {
     // A reversal entry is pointed at by the original it cancels; leave it be.
     if (entry.reverses.length > 0) continue;
+    await reverseJournalEntry(tx, entry.id, memo);
+  }
+}
+
+/** DR Partner Revenue Shares / CR each partner's payable, for one payment. */
+export async function postRevenueShares(
+  tx: Tx,
+  input: {
+    paymentId: string;
+    companyId: string;
+    paidAt: Date;
+    shares: { payableAccountId: string; amountMinor: number }[];
+    memo: string;
+  },
+) {
+  const shares = input.shares.filter((s) => s.amountMinor > 0);
+  const total = shares.reduce((s, x) => s + x.amountMinor, 0);
+  if (total <= 0) return null;
+  const expense = await accountIdByCode(tx, ACCOUNT_CODES.partnerShares);
+  return postJournalEntry(tx, {
+    entryDate: input.paidAt,
+    memo: input.memo,
+    referenceType: "REVENUE_SHARE",
+    referenceId: input.paymentId,
+    companyId: input.companyId,
+    lines: [
+      { accountId: expense, debitMinor: total },
+      ...shares.map((s) => ({ accountId: s.payableAccountId, creditMinor: s.amountMinor })),
+    ],
+  });
+}
+
+/** DR the partner's payable / CR Bank or Cash. */
+export async function postPayout(
+  tx: Tx,
+  payout: {
+    id: string;
+    payableAccountId: string;
+    amountMinor: number;
+    paidAt: Date;
+    method: PaymentMethod;
+    memo: string;
+  },
+) {
+  const cash = await accountIdByCode(
+    tx,
+    payout.method === "CASH" ? ACCOUNT_CODES.cash : ACCOUNT_CODES.bank,
+  );
+  return postJournalEntry(tx, {
+    entryDate: payout.paidAt,
+    memo: payout.memo,
+    referenceType: "PAYOUT",
+    referenceId: payout.id,
+    lines: [
+      { accountId: payout.payableAccountId, debitMinor: payout.amountMinor },
+      { accountId: cash, creditMinor: payout.amountMinor },
+    ],
+  });
+}
+
+/** Reverses every live entry posted for a record (e.g. before re-posting it). */
+export async function reverseEntriesFor(
+  tx: Tx,
+  referenceType: JournalReferenceType,
+  referenceId: string,
+  memo: string,
+) {
+  const entries = await tx.journalEntry.findMany({
+    where: { referenceType, referenceId, reversedByEntryId: null },
+    include: { reverses: { select: { id: true } } },
+  });
+  for (const entry of entries) {
+    if (entry.reverses.length > 0) continue; // a reversal itself
     await reverseJournalEntry(tx, entry.id, memo);
   }
 }

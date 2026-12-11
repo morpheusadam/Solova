@@ -43,6 +43,7 @@ model Account {
   expenses          Expense[]
   recurringExpenses RecurringExpense[]
   products          Product[]
+  splitParty        SplitParty?
 
   @@index([type])
   @@map("accounts")
@@ -53,6 +54,10 @@ enum JournalReferenceType {
   INVOICE
   PAYMENT
   EXPENSE
+  /// A received payment's revenue shares moved to partners' payables.
+  REVENUE_SHARE
+  /// Money paid out to a split partner.
+  PAYOUT
 
   @@map("journal_reference_type")
 }
@@ -106,41 +111,46 @@ enum InvoiceStatus {
 }
 
 model Invoice {
-  id            String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  companyId     String            @map("company_id") @db.Uuid
-  company       Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  contactId     String?           @map("contact_id") @db.Uuid
-  contact       Contact?          @relation(fields: [contactId], references: [id], onDelete: SetNull)
-  contractId    String?           @map("contract_id") @db.Uuid
-  contract      Contract?         @relation(fields: [contractId], references: [id], onDelete: SetNull)
-  projectId     String?           @map("project_id") @db.Uuid
-  project       Project?          @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  id              String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId       String            @map("company_id") @db.Uuid
+  company         Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  contactId       String?           @map("contact_id") @db.Uuid
+  contact         Contact?          @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  contractId      String?           @map("contract_id") @db.Uuid
+  contract        Contract?         @relation(fields: [contractId], references: [id], onDelete: SetNull)
+  projectId       String?           @map("project_id") @db.Uuid
+  project         Project?          @relation(fields: [projectId], references: [id], onDelete: SetNull)
   /// The accepted quotation this invoice was generated from.
-  quotationId   String?           @map("quotation_id") @db.Uuid
-  quotation     Quotation?        @relation(fields: [quotationId], references: [id], onDelete: SetNull)
-  invoiceNumber String            @unique @map("invoice_number")
-  issueDate     DateTime          @map("issue_date") @db.Date
-  dueDate       DateTime?         @map("due_date") @db.Date
-  status        InvoiceStatus     @default(DRAFT)
-  title         String?
-  subtitle      String?
-  subject       String?
-  language      DocLanguage       @default(EN)
-  taxEnabled    Boolean           @default(true) @map("tax_enabled")
-  subtotalMinor BigInt            @default(0) @map("subtotal_minor")
-  discountMinor BigInt            @default(0) @map("discount_minor")
-  taxMinor      BigInt            @default(0) @map("tax_minor")
-  totalMinor    BigInt            @default(0) @map("total_minor")
-  currencyCode  String            @map("currency_code") @db.Char(3)
-  notes         String?
-  terms         String?
-  footerNote    String?           @map("footer_note")
-  internalNotes String?           @map("internal_notes")
-  translations  Json              @default("{}")
-  templateId    String?           @map("template_id") @db.Uuid
-  template      DocumentTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
-  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt     DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  quotationId     String?           @map("quotation_id") @db.Uuid
+  quotation       Quotation?        @relation(fields: [quotationId], references: [id], onDelete: SetNull)
+  invoiceNumber   String            @unique @map("invoice_number")
+  issueDate       DateTime          @map("issue_date") @db.Date
+  dueDate         DateTime?         @map("due_date") @db.Date
+  status          InvoiceStatus     @default(DRAFT)
+  title           String?
+  subtitle        String?
+  subject         String?
+  language        DocLanguage       @default(EN)
+  taxEnabled      Boolean           @default(true) @map("tax_enabled")
+  subtotalMinor   BigInt            @default(0) @map("subtotal_minor")
+  discountMinor   BigInt            @default(0) @map("discount_minor")
+  taxMinor        BigInt            @default(0) @map("tax_minor")
+  totalMinor      BigInt            @default(0) @map("total_minor")
+  currencyCode    String            @map("currency_code") @db.Char(3)
+  notes           String?
+  terms           String?
+  footerNote      String?           @map("footer_note")
+  internalNotes   String?           @map("internal_notes")
+  translations    Json              @default("{}")
+  templateId      String?           @map("template_id") @db.Uuid
+  template        DocumentTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  /// Branches billed; per-branch lines are multiplied by it.
+  branchCount     Int?              @map("branch_count")
+  /// How payments of this invoice are split; falls back to the contract's.
+  splitTemplateId String?           @map("split_template_id") @db.Uuid
+  splitTemplate   SplitTemplate?    @relation(fields: [splitTemplateId], references: [id], onDelete: SetNull)
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   sections InvoiceSection[]
   lines    InvoiceLine[]
@@ -182,34 +192,42 @@ enum InvoiceLineSource {
 }
 
 model InvoiceLine {
-  id             String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  invoiceId      String             @map("invoice_id") @db.Uuid
-  invoice        Invoice            @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
-  sectionId      String             @map("section_id") @db.Uuid
-  section        InvoiceSection     @relation(fields: [sectionId], references: [id], onDelete: Cascade)
-  position       Int                @default(0)
+  id             String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  invoiceId      String               @map("invoice_id") @db.Uuid
+  invoice        Invoice              @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  sectionId      String               @map("section_id") @db.Uuid
+  section        InvoiceSection       @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  position       Int                  @default(0)
   description    String
   details        String?
   unit           String?
-  quantity       Decimal            @default(1) @db.Decimal(12, 3)
-  unitPriceMinor BigInt             @map("unit_price_minor")
-  discountPct    Decimal            @default(0) @map("discount_pct") @db.Decimal(5, 2)
-  cycle          BillingCycle       @default(ONE_TIME)
-  intervalCount  Int                @default(1) @map("interval_count")
-  startDate      DateTime?          @map("start_date") @db.Date
-  endDate        DateTime?          @map("end_date") @db.Date
-  periodText     String?            @map("period_text")
-  isIncluded     Boolean            @default(false) @map("is_included")
-  taxEnabled     Boolean            @default(false) @map("tax_enabled")
-  taxRatePct     Decimal            @default(0) @map("tax_rate_pct") @db.Decimal(5, 2)
+  quantity       Decimal              @default(1) @db.Decimal(12, 3)
+  unitPriceMinor BigInt               @map("unit_price_minor")
+  discountPct    Decimal              @default(0) @map("discount_pct") @db.Decimal(5, 2)
+  cycle          BillingCycle         @default(ONE_TIME)
+  intervalCount  Int                  @default(1) @map("interval_count")
+  startDate      DateTime?            @map("start_date") @db.Date
+  endDate        DateTime?            @map("end_date") @db.Date
+  periodText     String?              @map("period_text")
+  isIncluded     Boolean              @default(false) @map("is_included")
+  taxEnabled     Boolean              @default(false) @map("tax_enabled")
+  taxRatePct     Decimal              @default(0) @map("tax_rate_pct") @db.Decimal(5, 2)
   /// Net of discount, before tax.
-  amountMinor    BigInt             @map("amount_minor")
-  taxMinor       BigInt             @default(0) @map("tax_minor")
-  translations   Json               @default("{}")
-  sourceType     InvoiceLineSource? @map("source_type")
-  sourceId       String?            @map("source_id") @db.Uuid
-  createdAt      DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  amountMinor    BigInt               @map("amount_minor")
+  taxMinor       BigInt               @default(0) @map("tax_minor")
+  translations   Json                 @default("{}")
+  /// Price is per branch: multiplied by the invoice's branch count.
+  perBranch      Boolean              @default(false) @map("per_branch")
+  sourceType     InvoiceLineSource?   @map("source_type")
+  sourceId       String?              @map("source_id") @db.Uuid
+  /// Set on lines a contract's billing schedule generated, with the period
+  /// they bill — so a period is never invoiced twice.
+  contractItemId String?              @map("contract_item_id") @db.Uuid
+  contractItem   ContractBillingItem? @relation(fields: [contractItemId], references: [id], onDelete: SetNull)
+  periodStart    DateTime?            @map("period_start") @db.Date
+  createdAt      DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
 
+  @@unique([contractItemId, periodStart])
   @@index([invoiceId])
   @@index([sectionId])
   @@map("invoice_lines")
@@ -238,10 +256,93 @@ model Payment {
   notes       String?
   createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
 
+  shares PaymentShare[]
+
   @@index([companyId])
   @@index([paidAt])
   @@index([invoiceId])
   @@map("payments")
+}
+
+/// Someone who receives a share of incoming payments (a team member or an
+/// outside partner). What they are owed sits in their own payable account.
+model SplitParty {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name             String
+  userId           String?  @unique @map("user_id") @db.Uuid
+  user             User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  payableAccountId String   @unique @map("payable_account_id") @db.Uuid
+  payableAccount   Account  @relation(fields: [payableAccountId], references: [id], onDelete: Restrict)
+  isActive         Boolean  @default(true) @map("is_active")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  shares        SplitShare[]
+  paymentShares PaymentShare[]
+  payouts       Payout[]
+
+  @@map("split_parties")
+}
+
+/// A reusable split, e.g. "70% A · 15% B · rest company".
+model SplitTemplate {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name      String
+  isDefault Boolean  @default(false) @map("is_default")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  shares    SplitShare[]
+  invoices  Invoice[]
+  contracts Contract[]
+
+  @@map("split_templates")
+}
+
+/// One partner's percentage in a split; the company keeps the remainder.
+model SplitShare {
+  id         String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  templateId String        @map("template_id") @db.Uuid
+  template   SplitTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  partyId    String        @map("party_id") @db.Uuid
+  party      SplitParty    @relation(fields: [partyId], references: [id], onDelete: Cascade)
+  pct        Decimal       @db.Decimal(6, 3)
+  position   Int           @default(0)
+
+  @@unique([templateId, partyId])
+  @@map("split_shares")
+}
+
+/// The split applied to one payment (snapshot: later template edits do not
+/// change it). The company's share is the payment's base minus these.
+model PaymentShare {
+  id          String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  paymentId   String     @map("payment_id") @db.Uuid
+  payment     Payment    @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  partyId     String     @map("party_id") @db.Uuid
+  party       SplitParty @relation(fields: [partyId], references: [id], onDelete: Restrict)
+  pct         Decimal    @db.Decimal(6, 3)
+  /// Share of the payment net of KDV.
+  amountMinor BigInt     @map("amount_minor")
+
+  @@unique([paymentId, partyId])
+  @@index([partyId])
+  @@map("payment_shares")
+}
+
+/// Money paid out to a partner: DR their payable / CR bank or cash.
+model Payout {
+  id          String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  partyId     String        @map("party_id") @db.Uuid
+  party       SplitParty    @relation(fields: [partyId], references: [id], onDelete: Restrict)
+  amountMinor BigInt        @map("amount_minor")
+  paidAt      DateTime      @map("paid_at") @db.Date
+  method      PaymentMethod @default(BANK)
+  reference   String?
+  notes       String?
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([partyId])
+  @@map("payouts")
 }
 
 model Expense {

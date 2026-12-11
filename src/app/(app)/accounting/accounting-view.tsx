@@ -13,15 +13,18 @@ import { PaymentsTab } from "~/components/accounting/payments-tab";
 import { ProductsTab } from "~/components/accounting/products-tab";
 import { QuotationsTab } from "~/components/accounting/quotations-tab";
 import { ReportsTab } from "~/components/accounting/reports-tab";
+import { SplitsTab } from "~/components/accounting/splits-tab";
 import { PageHeader } from "~/components/shared/page-header";
 import { Button } from "~/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
+import { api } from "~/trpc/react";
 
 const TABS = [
   { value: "reports", label: "Reports", Component: ReportsTab },
   { value: "quotations", label: "Quotations", Component: QuotationsTab },
   { value: "invoices", label: "Invoices", Component: InvoicesTab },
   { value: "payments", label: "Payments", Component: PaymentsTab },
+  { value: "splits", label: "Splits", Component: SplitsTab },
   { value: "expenses", label: "Expenses", Component: ExpensesTab },
   { value: "contracts", label: "Contracts", Component: ContractsTab },
   { value: "products", label: "Products", Component: ProductsTab },
@@ -33,8 +36,13 @@ export function AccountingView() {
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
+  const { data: me } = api.user.me.useQuery();
+  // Partners' earnings and the ledger (which shows each partner's balance) are
+  // admin-only; each partner sees their own under My earnings.
+  const ADMIN_TABS: string[] = ["splits", "journal", "accounts"];
+  const tabs = TABS.filter((t) => !ADMIN_TABS.includes(t.value) || me?.role === "ADMIN");
   const requested = params.get("tab");
-  const tab = TABS.some((t) => t.value === requested) ? requested! : "reports";
+  const tab = tabs.some((t) => t.value === requested) ? requested! : "reports";
 
   return (
     <>
@@ -59,13 +67,13 @@ export function AccountingView() {
         }}
       >
         <TabsList className="mb-4 max-w-full overflow-x-auto">
-          {TABS.map((t) => (
+          {tabs.map((t) => (
             <TabsTrigger key={t.value} value={t.value}>
               {t.label}
             </TabsTrigger>
           ))}
         </TabsList>
-        {TABS.map(({ value, Component }) => (
+        {tabs.map(({ value, Component }) => (
           <TabsContent key={value} value={value}>
             <Component />
           </TabsContent>

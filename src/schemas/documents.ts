@@ -39,6 +39,7 @@ export const docLineInput = z.object({
   isIncluded: z.boolean().default(false),
   taxEnabled: z.boolean().default(true),
   taxRatePct: z.number().min(0).max(100).default(20),
+  perBranch: z.boolean().default(false),
   translations: translationsOf(["description", "details", "unit", "periodText"] as const),
 });
 
@@ -77,6 +78,8 @@ const salesDocBase = {
   currencyCode: z.string().length(3).transform((v) => v.toUpperCase()),
   language: docLanguage.default("EN"),
   taxEnabled: z.boolean().default(true),
+  /** Branches covered; empty keeps per-branch prices "per branch". */
+  branchCount: z.number().int().min(1).max(100_000).optional().nullable(),
   templateId: uuid.optional().nullable(),
   sections: z.array(docSectionInput).min(1).max(30),
   ...docTextInput,
@@ -92,6 +95,8 @@ export const invoiceDocInput = z.object({
   ...salesDocBase,
   contractId: uuid.optional().nullable(),
   dueDate: isoDate.optional().nullable(),
+  /** Payment split for this invoice (else the contract's / default). */
+  splitTemplateId: uuid.optional().nullable(),
 });
 export type InvoiceDocInput = z.infer<typeof invoiceDocInput>;
 
@@ -104,6 +109,12 @@ export const acceptQuotationInput = z.object({
   issueDate: isoDate,
   dueDate: isoDate.optional().nullable(),
   note: text(2000),
+  /** Branches the client takes; billed for per-branch lines. */
+  branchCount: z.number().int().min(1).max(100_000).optional().nullable(),
+  /** With a contract: recurring lines go on its billing schedule instead of the first invoice. */
+  scheduleRecurring: z.boolean().default(true),
+  /** Make the new contract ACTIVE so its schedule starts billing. */
+  activateContract: z.boolean().default(true),
 });
 
 export const documentKind = z.enum(DOCUMENT_KINDS);

@@ -39,7 +39,7 @@ function ProductDialog({
   const utils = api.useUtils();
   const money = useMoney();
   const factor = minorUnitFactor(money.currency);
-  const { data: accounts } = api.accounting.accounts.useQuery();
+  const { data: accounts } = api.accounting.accountOptions.useQuery();
   const revenueAccounts = accounts?.filter((a) => a.type === "REVENUE" && a.parentId);
 
   const [name, setName] = useState(product?.name ?? "");
