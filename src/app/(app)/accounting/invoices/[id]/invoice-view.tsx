@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 
+import { BranchChargeHint } from "~/components/accounting/branch-charge-hint";
 import { SplitEditor, splitIsValid } from "~/components/accounting/split-editor";
 import { DocWorkspace } from "~/components/documents/doc-workspace";
 import { INVOICE_BADGE } from "~/components/documents/status";
@@ -285,6 +286,7 @@ export function InvoiceView({ id, companyId }: { id: string | null; companyId: s
             Issued invoices are in the ledger and read-only. Void it and duplicate it to issue a corrected one.
           </p>
         ) : null}
+        {editable && state.companyId ? <BranchChargeHint state={state} onChange={setState} /> : null}
         <SalesDocEditor kind="INVOICE" state={state} onChange={setState} readOnly={!editable} />
       </DocWorkspace>
 

@@ -32,6 +32,7 @@ const BILLING_LABEL: Record<(typeof billingModels)[number], string> = {
   PER_PROJECT: "Per project (fixed)",
   PER_TASK: "Per task",
   HOURLY: "Hourly",
+  PER_BRANCH: "Per branch, monthly",
 };
 
 const PROJECT_COLORS = [
@@ -240,7 +241,8 @@ export function ProjectFormDialog({
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="INHERIT">Inherit from company</SelectItem>
-                {billingModels.map((m) => (
+                {/* Per-branch billing is set on the company or a contract. */}
+                {billingModels.filter((m) => m !== "PER_BRANCH").map((m) => (
                   <SelectItem key={m} value={m}>
                     {BILLING_LABEL[m]}
                   </SelectItem>

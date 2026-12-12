@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { DEFAULT_CLAUSES } from "~/lib/documents/contract-clauses";
 import { type DocLang } from "~/lib/documents/types";
+import { branchMonthlyMinor } from "~/lib/billing";
 import { asNumber } from "~/lib/money";
 import { uuid } from "~/schemas/common";
 import {
@@ -23,6 +24,9 @@ import {
 } from "~/server/services/accounting/contract-billing";
 import { nextContractNumber } from "~/server/services/documents/persist";
 
+/** Null stays null (asNumber would turn it into 0). */
+const maybeNumber = (value: bigint | null) => (value == null ? null : Number(value));
+
 export const contractRouter = createTRPCRouter({
   listByCompany: protectedProcedure.input(uuid).query(async ({ ctx, input }) => {
     const contracts = await ctx.db.contract.findMany({
@@ -33,6 +37,7 @@ export const contractRouter = createTRPCRouter({
       ...c,
       valueMinor: asNumber(c.valueMinor),
       monthlyAmountMinor: asNumber(c.monthlyAmountMinor),
+      pricePerBranchMinor: maybeNumber(c.pricePerBranchMinor),
     }));
   }),
 
@@ -73,31 +78,68 @@ export const contractRouter = createTRPCRouter({
       ...c,
       valueMinor: c.valueMinor === null ? null : asNumber(c.valueMinor),
       monthlyAmountMinor: c.monthlyAmountMinor === null ? null : asNumber(c.monthlyAmountMinor),
+      pricePerBranchMinor: maybeNumber(c.pricePerBranchMinor),
     };
   }),
 
   create: protectedProcedure.input(contractInput).mutation(({ ctx, input }) =>
     ctx.db.$transaction(async (tx) => {
-      const settings = await tx.settings.findUniqueOrThrow({ where: { id: 1 } });
+      // Every field has a default, so a fresh workspace gets its settings row here.
+      const settings = await tx.settings.upsert({ where: { id: 1 }, update: {}, create: { id: 1 } });
       const date = input.startDate ?? new Date();
       const language = settings.docDefaultLanguage as DocLang;
-      return tx.contract.create({
+      const c = await tx.contract.create({
         data: {
           ...input,
+          // With per-branch pricing the monthly amount is always price × branches.
+          monthlyAmountMinor:
+            branchMonthlyMinor(input.pricePerBranchMinor, input.branchCount) ?? input.monthlyAmountMinor,
           number: await nextContractNumber(tx, settings.contractNumberFormat, date),
           language,
           body: DEFAULT_CLAUSES[language],
+          // The starting branch count opens the branch history.
+          ...(input.branchCount
+            ? { branchCounts: { create: { effectiveFrom: input.startDate ?? todayUtc(settings.timezone ?? "UTC"), count: input.branchCount } } }
+            : {}),
         },
-        select: { id: true, title: true, number: true },
+        select: { id: true, title: true, number: true, monthlyAmountMinor: true },
       });
+      return { ...c, monthlyAmountMinor: maybeNumber(c.monthlyAmountMinor) };
     }),
   ),
 
   update: protectedProcedure
     .input(z.object({ id: uuid, data: contractInput.partial() }))
     .mutation(async ({ ctx, input }) => {
-      const c = await ctx.db.contract.update({ where: { id: input.id }, data: input.data });
-      return { id: c.id, title: c.title };
+      const existing = await ctx.db.contract.findUniqueOrThrow({ where: { id: input.id } });
+      const price =
+        input.data.pricePerBranchMinor !== undefined
+          ? input.data.pricePerBranchMinor
+          : existing.pricePerBranchMinor;
+      const branches =
+        input.data.branchCount !== undefined ? input.data.branchCount : existing.branchCount;
+      const perBranch = branchMonthlyMinor(price, branches);
+      return ctx.db.$transaction(async (tx) => {
+        const c = await tx.contract.update({
+          where: { id: input.id },
+          data: {
+            ...input.data,
+            ...(perBranch != null ? { monthlyAmountMinor: perBranch } : {}),
+          },
+        });
+        // A new branch count from the contract form also goes into the
+        // branch history (from today), so scheduled invoices follow it.
+        if (input.data.branchCount != null && input.data.branchCount !== existing.branchCount) {
+          const settings = await tx.settings.findUnique({ where: { id: 1 } });
+          await setContractBranchCount(tx, {
+            contractId: c.id,
+            effectiveFrom: todayUtc(settings?.timezone ?? "UTC"),
+            count: input.data.branchCount,
+            note: "Changed on the contract form",
+          });
+        }
+        return { id: c.id, title: c.title, monthlyAmountMinor: maybeNumber(c.monthlyAmountMinor) };
+      });
     }),
 
   /** The printable side: number, language, clauses, linked quotation, layout. */

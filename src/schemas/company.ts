@@ -7,7 +7,15 @@ export const billingModels = [
   "PER_PROJECT",
   "PER_TASK",
   "HOURLY",
+  "PER_BRANCH",
 ] as const;
+
+/** How many branches (locations) a client is billed for. */
+export const branchCount = z
+  .number({ invalid_type_error: "Enter the number of branches" })
+  .int("Use a whole number")
+  .min(1, "At least 1 branch")
+  .max(100_000);
 
 export const companyStatuses = ["ACTIVE", "PAUSED", "ARCHIVED"] as const;
 
@@ -26,6 +34,7 @@ export const companyInput = z.object({
   notes: z.string().max(5000).optional().nullable(),
   billingModel: z.enum(billingModels),
   defaultRateMinor: moneyMinor.optional().nullable(),
+  branchCount: branchCount.optional().nullable(),
   currencyCode: z.string().length(3).optional().nullable(),
   status: z.enum(companyStatuses).default("ACTIVE"),
 });

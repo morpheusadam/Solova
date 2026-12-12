@@ -112,6 +112,29 @@ export async function recalcInvoice(tx: Tx, invoiceId: string) {
  * contract dated on/after it are re-priced; issued ones that billed another
  * count are returned so they can be corrected.
  */
+/**
+ * The contract's own "branches" field (and, with a price per branch, its
+ * monthly amount) follows the branch count in force today.
+ */
+async function syncContractBranchCount(tx: Tx, contractId: string, rows: CountRow[]) {
+  const settings = await tx.settings.findUnique({ where: { id: 1 }, select: { timezone: true } });
+  const count = currentBranchCount(rows, todayUtc(settings?.timezone ?? "UTC"));
+  const contract = await tx.contract.findUnique({
+    where: { id: contractId },
+    select: { branchCount: true, pricePerBranchMinor: true },
+  });
+  if (!contract || contract.branchCount === count) return;
+  await tx.contract.update({
+    where: { id: contractId },
+    data: {
+      branchCount: count,
+      ...(contract.pricePerBranchMinor != null && count != null
+        ? { monthlyAmountMinor: contract.pricePerBranchMinor * BigInt(count) }
+        : {}),
+    },
+  });
+}
+
 export async function setContractBranchCount(
   tx: Tx,
   input: { contractId: string; effectiveFrom: Date; count: number; note?: string | null },
@@ -133,6 +156,7 @@ export async function setContractBranchCount(
 
 export async function repriceContractInvoices(tx: Tx, contractId: string, from: Date) {
   const rows = await tx.contractBranchCount.findMany({ where: { contractId } });
+  await syncContractBranchCount(tx, contractId, rows);
   const invoices = await tx.invoice.findMany({
     where: {
       contractId,

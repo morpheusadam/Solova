@@ -1,6 +1,7 @@
 import { subDays, subMonths } from "date-fns";
 import { z } from "zod";
 
+import { branchMonthlyMinor } from "~/lib/billing";
 import { asNumber } from "~/lib/money";
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 import { heatmapDays } from "~/server/services/heatmap";
@@ -98,7 +99,13 @@ export const dashboardRouter = createTRPCRouter({
         incomeReport(ctx.db, { from: subMonths(new Date(), 12), groupBy: "month" }),
         ctx.db.company.findMany({
           where: { status: "ACTIVE" },
-          select: { id: true, name: true, billingModel: true, defaultRateMinor: true },
+          select: {
+            id: true,
+            name: true,
+            billingModel: true,
+            defaultRateMinor: true,
+            branchCount: true,
+          },
         }),
         ctx.db.contract.findMany({
           where: { status: "ACTIVE", monthlyAmountMinor: { not: null } },
@@ -157,9 +164,14 @@ export const dashboardRouter = createTRPCRouter({
         id: c.id,
         name: c.name,
         billingModel: c.billingModel,
+        // Active monthly contracts win; otherwise the company's own billing.
         expectedMonthlyMinor:
           expectedByCompany.get(c.id) ??
-          (c.billingModel === "MONTHLY_RETAINER" ? asNumber(c.defaultRateMinor) : 0),
+          (c.billingModel === "MONTHLY_RETAINER"
+            ? asNumber(c.defaultRateMinor)
+            : c.billingModel === "PER_BRANCH"
+              ? (branchMonthlyMinor(c.defaultRateMinor, c.branchCount) ?? 0)
+              : 0),
         receivedThisMonthMinor: monthByCompany.get(c.id) ?? 0,
         receivedThisYearMinor: yearByCompany.get(c.id) ?? 0,
       })),
