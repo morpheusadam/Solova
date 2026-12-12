@@ -1,7 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
-import { type Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 
 import { asNumber } from "~/lib/money";
 import { todayUtc } from "~/lib/recurrence";
@@ -51,10 +51,75 @@ import {
 
 export const accountingRouter = createTRPCRouter({
   // ── chart of accounts (the ledger is admin-only: it shows partners' balances) ──
+  /**
+   * Every account with its balance (all posted entries), shown the way it
+   * normally sits: assets & expenses as debit − credit, the rest credit − debit.
+   */
   accounts: adminProcedure.query(async ({ ctx }) => {
-    const accounts = await ctx.db.account.findMany({ orderBy: { code: "asc" } });
-    return accounts;
+    const [accounts, sums] = await Promise.all([
+      ctx.db.account.findMany({ orderBy: { code: "asc" } }),
+      ctx.db.$queryRaw<{ accountId: string; debit: bigint; credit: bigint }[]>(Prisma.sql`
+        SELECT l."account_id" AS "accountId",
+               SUM(l."debit_minor")::bigint AS debit,
+               SUM(l."credit_minor")::bigint AS credit
+          FROM "journal_lines" l
+          JOIN "journal_entries" e ON e."id" = l."entry_id"
+         WHERE e."is_posted"
+         GROUP BY l."account_id"`),
+    ]);
+    const byId = new Map(sums.map((r) => [r.accountId, r]));
+    return accounts.map((a) => {
+      const r = byId.get(a.id);
+      const debit = r ? Number(r.debit) : 0;
+      const credit = r ? Number(r.credit) : 0;
+      return { ...a, balanceMinor: a.normalBalance === "DEBIT" ? debit - credit : credit - debit };
+    });
   }),
+
+  /** One account's statement: its journal lines with a running balance. */
+  accountLedger: adminProcedure
+    .input(z.object({ accountId: uuid, take: z.number().int().min(1).max(1000).default(300) }))
+    .query(async ({ ctx, input }) => {
+      const account = await ctx.db.account.findUniqueOrThrow({ where: { id: input.accountId } });
+      const lines = await ctx.db.journalLine.findMany({
+        where: { accountId: input.accountId, entry: { isPosted: true } },
+        orderBy: [{ entry: { entryDate: "asc" } }, { entry: { createdAt: "asc" } }],
+        include: {
+          entry: {
+            select: {
+              id: true,
+              entryDate: true,
+              memo: true,
+              referenceType: true,
+              company: { select: { name: true } },
+            },
+          },
+        },
+      });
+      const sign = account.normalBalance === "DEBIT" ? 1 : -1;
+      let running = 0;
+      const rows = lines.map((l) => {
+        const debit = asNumber(l.debitMinor);
+        const credit = asNumber(l.creditMinor);
+        running += sign * (debit - credit);
+        return {
+          id: l.id,
+          date: l.entry.entryDate,
+          memo: l.entry.memo,
+          referenceType: l.entry.referenceType,
+          company: l.entry.company?.name ?? null,
+          debitMinor: debit,
+          creditMinor: credit,
+          balanceMinor: running,
+        };
+      });
+      return {
+        account: { id: account.id, code: account.code, name: account.name, type: account.type, normalBalance: account.normalBalance },
+        balanceMinor: running,
+        // Newest first, limited.
+        rows: rows.reverse().slice(0, input.take),
+      };
+    }),
 
   /** Accounts to pick from (expense / revenue categories) — no partner accounts. */
   accountOptions: protectedProcedure.query(({ ctx }) =>

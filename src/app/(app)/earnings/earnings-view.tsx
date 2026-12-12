@@ -52,6 +52,7 @@ type Mine = NonNullable<RouterOutputs["split"]["mine"]>;
 function Earnings({ data, fmt }: { data: Mine; fmt: (m: number) => string }) {
   const now = new Date();
   const thisMonth = monthKey(now);
+  const taxWithheld = data.payouts.reduce((sum, p) => sum + p.taxMinor, 0);
   const thisYear = String(now.getUTCFullYear());
 
   const { months, monthTotal, yearTotal } = useMemo(() => {
@@ -85,7 +86,11 @@ function Earnings({ data, fmt }: { data: Mine; fmt: (m: number) => string }) {
         <Tile label="Owed to you now" value={fmt(data.balanceMinor)} strong />
         <Tile label={`Earned in ${monthLabel(thisMonth, "long")}`} value={fmt(monthTotal)} />
         <Tile label={`Earned in ${thisYear}`} value={fmt(yearTotal)} />
-        <Tile label="Paid out to date" value={fmt(data.paidOutMinor)} hint={`of ${fmt(data.earnedMinor)} earned`} />
+        <Tile
+          label="Paid out to date"
+          value={fmt(data.paidOutMinor)}
+          hint={`of ${fmt(data.earnedMinor)} earned${taxWithheld ? ` · ${fmt(taxWithheld)} of it withheld as tax` : ""}`}
+        />
       </section>
 
       <MonthlyChart months={months} fmt={fmt} />
@@ -139,7 +144,14 @@ function Earnings({ data, fmt }: { data: Mine; fmt: (m: number) => string }) {
                     {p.method.toLowerCase()}
                     {p.reference ? ` · ${p.reference}` : ""}
                   </span>
-                  <span className="ms-auto font-semibold tabular-nums text-ink">{fmt(p.amountMinor)}</span>
+                  <span className="ms-auto text-end tabular-nums">
+                    <span className="font-semibold text-ink">{fmt(p.netMinor)}</span>
+                    {p.taxMinor ? (
+                      <span className="block text-xs text-ink-subtle">
+                        of {fmt(p.amountMinor)} · {fmt(p.taxMinor)} tax ({p.taxRatePct}%)
+                      </span>
+                    ) : null}
+                  </span>
                 </li>
               ))}
             </ul>

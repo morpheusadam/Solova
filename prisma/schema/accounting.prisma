@@ -334,7 +334,12 @@ model Payout {
   id          String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   partyId     String        @map("party_id") @db.Uuid
   party       SplitParty    @relation(fields: [partyId], references: [id], onDelete: Restrict)
+  /// Gross: what leaves the partner's balance (net to them + tax withheld).
   amountMinor BigInt        @map("amount_minor")
+  /// Withholding tax rate applied, if any (e.g. 25 → 25%).
+  taxRatePct  Decimal?      @map("tax_rate_pct") @db.Decimal(5, 2)
+  /// Withheld from the partner and owed to the tax office (2210).
+  taxMinor    BigInt        @default(0) @map("tax_minor")
   paidAt      DateTime      @map("paid_at") @db.Date
   method      PaymentMethod @default(BANK)
   reference   String?

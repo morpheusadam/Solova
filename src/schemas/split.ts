@@ -30,4 +30,6 @@ export const payoutInput = z.object({
   method: z.enum(paymentMethods).default("BANK"),
   reference: z.string().max(200).optional().nullable(),
   notes: z.string().max(2000).optional().nullable(),
+  /** Withholding tax taken out of the amount (null/0 = no tax). */
+  taxRatePct: z.number().min(0).max(100).optional().nullable(),
 });

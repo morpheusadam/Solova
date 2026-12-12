@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
 import { asNumber } from "~/lib/money";
+import { payoutTax } from "~/lib/split";
 import { sharesInput } from "~/schemas/accounting";
 import { uuid } from "~/schemas/common";
 import {
@@ -77,6 +78,9 @@ export const splitRouter = createTRPCRouter({
         method: p.method,
         reference: p.reference,
         amountMinor: asNumber(p.amountMinor),
+        taxMinor: asNumber(p.taxMinor),
+        taxRatePct: p.taxRatePct === null ? null : Number(p.taxRatePct),
+        netMinor: asNumber(p.amountMinor) - asNumber(p.taxMinor),
       })),
     };
   }),
@@ -216,7 +220,13 @@ export const splitRouter = createTRPCRouter({
         take: 200,
         include: { party: { select: { id: true, name: true } } },
       });
-      return rows.map((p) => ({ ...p, amountMinor: asNumber(p.amountMinor) }));
+      return rows.map((p) => ({
+        ...p,
+        amountMinor: asNumber(p.amountMinor),
+        taxMinor: asNumber(p.taxMinor),
+        taxRatePct: p.taxRatePct === null ? null : Number(p.taxRatePct),
+        netMinor: asNumber(p.amountMinor) - asNumber(p.taxMinor),
+      }));
     }),
 
   /** Recent shares a partner received, for their statement. */
@@ -252,10 +262,14 @@ export const splitRouter = createTRPCRouter({
     ctx.db.$transaction(async (tx) => {
       const party = await tx.splitParty.findUnique({ where: { id: input.partyId } });
       if (!party) throw new TRPCError({ code: "NOT_FOUND" });
+      const taxRatePct = input.taxRatePct && input.taxRatePct > 0 ? input.taxRatePct : null;
+      const taxMinor = payoutTax(input.amountMinor, taxRatePct);
       const payout = await tx.payout.create({
         data: {
           partyId: input.partyId,
           amountMinor: input.amountMinor,
+          taxRatePct,
+          taxMinor,
           paidAt: input.paidAt,
           method: input.method,
           reference: input.reference ?? null,
@@ -266,11 +280,14 @@ export const splitRouter = createTRPCRouter({
         id: payout.id,
         payableAccountId: party.payableAccountId,
         amountMinor: input.amountMinor,
+        taxMinor,
         paidAt: input.paidAt,
         method: input.method,
-        memo: `Payout to ${party.name}`,
+        memo: taxMinor
+          ? `Payout to ${party.name} (${taxRatePct}% tax withheld)`
+          : `Payout to ${party.name}`,
       });
-      return { id: payout.id, amountMinor: input.amountMinor };
+      return { id: payout.id, amountMinor: input.amountMinor, taxMinor, netMinor: input.amountMinor - taxMinor };
     }),
   ),
 

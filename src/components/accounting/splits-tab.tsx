@@ -22,7 +22,7 @@ import { Skeleton } from "~/components/ui/skeleton";
 import { Switch } from "~/components/ui/switch";
 import { toast } from "~/components/ui/toast";
 import { minorUnitFactor } from "~/lib/money";
-import { type ShareInput, sharesTotalPct } from "~/lib/split";
+import { payoutTax, type ShareInput, sharesTotalPct } from "~/lib/split";
 import { cn } from "~/lib/utils";
 import { paymentMethods } from "~/schemas/accounting";
 import { api, type RouterOutputs } from "~/trpc/react";
@@ -277,8 +277,15 @@ export function SplitsTab() {
                   {p.method.toLowerCase()}
                   {p.reference ? ` · ${p.reference}` : ""}
                 </span>
-                <span className="ms-auto font-semibold tabular-nums text-ink">
-                  <MoneyText minor={p.amountMinor} />
+                <span className="ms-auto text-end tabular-nums">
+                  <span className="font-semibold text-ink">
+                    <MoneyText minor={p.amountMinor} />
+                  </span>
+                  {p.taxMinor ? (
+                    <span className="block text-xs text-ink-subtle">
+                      <MoneyText minor={p.netMinor} /> paid · <MoneyText minor={p.taxMinor} /> tax ({p.taxRatePct}%)
+                    </span>
+                  ) : null}
                 </span>
                 <Button
                   variant="ghost"
@@ -435,6 +442,13 @@ function PayoutDialog({ party, onClose, onSaved }: { party: Party; onClose: () =
   const [method, setMethod] = useState<(typeof paymentMethods)[number]>("BANK");
   const [reference, setReference] = useState("");
   const amountMinor = Math.round((parseFloat(amount) || 0) * factor);
+  // Withholding tax: remembered per browser, so the usual rate is pre-filled.
+  const [taxApplies, setTaxApplies] = useState(false);
+  const [taxRate, setTaxRate] = useState(() =>
+    typeof window === "undefined" ? "20" : (window.localStorage.getItem("payoutTaxRate") ?? "20"),
+  );
+  const rate = taxApplies ? Math.min(Math.max(parseFloat(taxRate) || 0, 0), 100) : 0;
+  const taxMinor = payoutTax(amountMinor, rate);
 
   async function submit() {
     try {
@@ -444,8 +458,14 @@ function PayoutDialog({ party, onClose, onSaved }: { party: Party; onClose: () =
         paidAt: new Date(`${paidAt}T00:00:00Z`),
         method,
         reference: reference || null,
+        taxRatePct: rate || null,
       });
-      toast.success(`Payout to ${party.name} recorded`);
+      if (rate) window.localStorage.setItem("payoutTaxRate", String(rate));
+      toast.success(
+        taxMinor
+          ? `Payout recorded · ${money.format(amountMinor - taxMinor)} to ${party.name}, ${money.format(taxMinor)} tax withheld`
+          : `Payout to ${party.name} recorded`,
+      );
       onClose();
       await onSaved();
     } catch (error) {
@@ -457,7 +477,7 @@ function PayoutDialog({ party, onClose, onSaved }: { party: Party; onClose: () =
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent
         title={`Pay out ${party.name}`}
-        description="Posts DR their payable / CR Bank (or Cash). It lowers what you owe them, not your income."
+        description="Lowers what you owe them by the amount, not your income. With tax, part of it goes to the tax office instead of the partner."
       >
         <div className="grid gap-4 sm:grid-cols-2">
           <Field
@@ -488,12 +508,45 @@ function PayoutDialog({ party, onClose, onSaved }: { party: Party; onClose: () =
           <Field id="poRef" label="Reference">
             <Input id="poRef" value={reference} onChange={(e) => setReference(e.target.value)} />
           </Field>
+          <div className="flex flex-wrap items-center gap-3 sm:col-span-2">
+            <label className="flex items-center gap-2.5 text-md text-ink">
+              <Switch checked={taxApplies} onCheckedChange={setTaxApplies} />
+              Tax applies (withheld)
+            </label>
+            {taxApplies ? (
+              <div className="flex items-center gap-1.5">
+                <Input
+                  aria-label="Tax rate"
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="any"
+                  className="h-8 w-20 text-end"
+                  value={taxRate}
+                  onChange={(e) => setTaxRate(e.target.value)}
+                />
+                <span className="text-sm text-ink-subtle">%</span>
+              </div>
+            ) : null}
+          </div>
+          {taxApplies && amountMinor > 0 ? (
+            <dl className="grid grid-cols-[1fr_auto] gap-x-6 gap-y-1 rounded-md border border-line-glass-subtle p-3 text-md sm:col-span-2">
+              <dt className="text-ink-secondary">Off {party.name}&apos;s balance</dt>
+              <dd className="text-end tabular-nums text-ink">{money.format(amountMinor)}</dd>
+              <dt className="text-ink-secondary">Tax withheld ({rate}%) → owed to the tax office</dt>
+              <dd className="text-end tabular-nums text-ink">{money.format(taxMinor)}</dd>
+              <dt className="border-t border-line-glass-subtle pt-1 font-medium text-ink">Paid to {party.name}</dt>
+              <dd className="border-t border-line-glass-subtle pt-1 text-end font-semibold tabular-nums text-ink">
+                {money.format(amountMinor - taxMinor)}
+              </dd>
+            </dl>
+          ) : null}
         </div>
         <DialogFooter>
           <Button variant="subtle" onClick={onClose}>
             Cancel
           </Button>
-          <Button loading={create.isPending} disabled={amountMinor <= 0} onClick={submit}>
+          <Button loading={create.isPending} disabled={amountMinor <= 0 || (taxApplies && !rate)} onClick={submit}>
             Record payout
           </Button>
         </DialogFooter>

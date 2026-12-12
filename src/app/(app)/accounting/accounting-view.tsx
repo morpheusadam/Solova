@@ -42,7 +42,10 @@ export function AccountingView() {
   const ADMIN_TABS: string[] = ["splits", "journal", "accounts"];
   const tabs = TABS.filter((t) => !ADMIN_TABS.includes(t.value) || me?.role === "ADMIN");
   const requested = params.get("tab");
-  const tab = tabs.some((t) => t.value === requested) ? requested! : "reports";
+  // Until the role is known, keep an admin tab from the URL instead of
+  // falling back to Reports (its content appears once the role loads).
+  const allowed = tabs.some((t) => t.value === requested) || (!me && ADMIN_TABS.includes(requested ?? ""));
+  const tab = allowed ? requested! : "reports";
 
   return (
     <>

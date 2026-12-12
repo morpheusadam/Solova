@@ -27,6 +27,12 @@ export function splitBase(
   return Math.max(amountMinor - tax, 0);
 }
 
+/** Tax withheld from a payout: gross 40 at 25% → 10 tax, 30 to the partner. */
+export function payoutTax(grossMinor: number, ratePct: number | null | undefined) {
+  if (!ratePct || ratePct <= 0) return 0;
+  return Math.round((grossMinor * Math.min(ratePct, 100)) / 100);
+}
+
 export function sharesTotalPct(shares: ShareInput[]) {
   return Math.round(shares.reduce((s, x) => s + (Number.isFinite(x.pct) ? x.pct : 0), 0) * 1000) / 1000;
 }

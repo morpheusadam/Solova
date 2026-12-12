@@ -32,6 +32,7 @@ const DEFAULT_CHART: AccountSeed[] = [
     children: [
       { code: "2100", name: "Accounts Payable", type: "LIABILITY", normalBalance: "CREDIT" },
       { code: "2200", name: "Taxes Payable (KDV)", type: "LIABILITY", normalBalance: "CREDIT" },
+      { code: "2210", name: "Withholding Tax Payable", type: "LIABILITY", normalBalance: "CREDIT" },
     ],
   },
   {

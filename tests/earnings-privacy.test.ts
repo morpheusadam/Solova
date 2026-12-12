@@ -89,4 +89,34 @@ describe("partner earnings are private", () => {
     const adminSheet = await boss.accounting.balanceSheet({ asOf: new Date() });
     expect(adminSheet.liabilities.filter((l) => l.code.startsWith("23")).map((l) => l.balanceMinor).sort()).toEqual([15_000, 70_000]);
   });
+
+  it("withholds tax from a payout: 40 at 25% → 30 to the partner, 10 to taxes", async () => {
+    const admin = await person("owner", "ADMIN");
+    const ali = await person("ali");
+    const boss = as(admin.id);
+    const a = await boss.split.createParty({ name: "Ali", userId: ali.id });
+    await boss.split.saveTemplate({ name: "All Ali", isDefault: true, shares: [{ partyId: a.id, pct: 100 }] });
+    const company = await testDb.company.create({ data: { name: "Client", billingModel: "PER_PROJECT" } });
+    await boss.accounting.createPayment({ companyId: company.id, amountMinor: 10_000, paidAt: new Date(), method: "BANK" });
+
+    const r = await boss.split.createPayout({
+      partyId: a.id,
+      amountMinor: 4_000,
+      paidAt: new Date(),
+      method: "BANK",
+      taxRatePct: 25,
+    });
+    expect(r).toMatchObject({ taxMinor: 1_000, netMinor: 3_000 });
+
+    const balanceOf = async (code: string) => {
+      const acct = await testDb.account.findUniqueOrThrow({ where: { code } });
+      const lines = await testDb.journalLine.findMany({ where: { accountId: acct.id } });
+      return lines.reduce((s, l) => s + Number(l.creditMinor) - Number(l.debitMinor), 0);
+    };
+    expect(await balanceOf("2210")).toBe(1_000); // owed to the tax office
+    expect(await balanceOf("1110")).toBe(-(10_000 - 3_000)); // bank: +10,000 in, −3,000 out (credit-positive here)
+    const mine = await as(ali.id).split.mine();
+    expect(mine?.balanceMinor).toBe(6_000); // 10,000 earned − 4,000 paid out (gross)
+    expect(mine?.payouts[0]).toMatchObject({ amountMinor: 4_000, taxMinor: 1_000, netMinor: 3_000, taxRatePct: 25 });
+  });
 });

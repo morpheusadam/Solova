@@ -21,7 +21,9 @@ import { type Tx } from "~/server/db";
  *  revenue shared   → DR Partner Revenue Shares (5500) / CR each partner's
  *                     payable (23xx) — the partners' part of a payment, net of
  *                     KDV; what remains is the company's income
- *  partner paid out → DR the partner's payable / CR Bank (1110) or Cash (1100)
+ *  partner paid out → DR the partner's payable (gross) / CR Bank (1110) or
+ *                     Cash (1100) for what they receive + CR Withholding Tax
+ *                     Payable (2210) for any tax withheld
  */
 
 export const ACCOUNT_CODES = {
@@ -31,6 +33,7 @@ export const ACCOUNT_CODES = {
   vatReceivable: "1300",
   accountsPayable: "2100",
   taxesPayable: "2200",
+  withholdingPayable: "2210",
   ownersEquity: "3100",
   serviceRevenue: "4100",
   productSales: "4200",
@@ -256,31 +259,45 @@ export async function postRevenueShares(
   });
 }
 
-/** DR the partner's payable / CR Bank or Cash. */
+/**
+ * DR the partner's payable (gross) / CR Bank or Cash (net to the partner)
+ * + CR Withholding Tax Payable (the tax withheld for the tax office).
+ */
 export async function postPayout(
   tx: Tx,
   payout: {
     id: string;
     payableAccountId: string;
+    /** Gross: the partner's balance goes down by this. */
     amountMinor: number;
+    /** Part of the gross withheld as tax (0 = none). */
+    taxMinor?: number;
     paidAt: Date;
     method: PaymentMethod;
     memo: string;
   },
 ) {
+  const tax = payout.taxMinor ?? 0;
   const cash = await accountIdByCode(
     tx,
     payout.method === "CASH" ? ACCOUNT_CODES.cash : ACCOUNT_CODES.bank,
   );
+  const lines = [
+    { accountId: payout.payableAccountId, debitMinor: payout.amountMinor },
+    { accountId: cash, creditMinor: payout.amountMinor - tax },
+  ];
+  if (tax > 0) {
+    lines.push({
+      accountId: await accountIdByCode(tx, ACCOUNT_CODES.withholdingPayable),
+      creditMinor: tax,
+    });
+  }
   return postJournalEntry(tx, {
     entryDate: payout.paidAt,
     memo: payout.memo,
     referenceType: "PAYOUT",
     referenceId: payout.id,
-    lines: [
-      { accountId: payout.payableAccountId, debitMinor: payout.amountMinor },
-      { accountId: cash, creditMinor: payout.amountMinor },
-    ],
+    lines: lines.filter((l) => (l.debitMinor ?? l.creditMinor ?? 0) > 0),
   });
 }
 

@@ -224,6 +224,10 @@ export function ListColumn({
                     draggableId={card.id}
                     index={cardIndex}
                     isDragDisabled={dragDisabled}
+                    // The whole card is a <button> (click opens it); the drag
+                    // library ignores drags that start on buttons unless told
+                    // otherwise. A click without movement still opens the card.
+                    disableInteractiveElementBlocking
                   >
                     {(cardProvided, cardSnapshot) => (
                       <div
