@@ -132,6 +132,7 @@ const REF_LABEL: Record<string, string> = {
   MANUAL: "Manual",
   REVENUE_SHARE: "Revenue split",
   PAYOUT: "Payout",
+  SETTLEMENT: "Partner settlement",
 };
 
 /** One account's statement: every posting, newest first, with the running balance. */
@@ -239,7 +240,7 @@ export function AccountsTab() {
                       {account.name}
                     </button>
                     <span
-                      className={`w-32 text-end tabular-nums ${account.balanceMinor === 0 ? "text-ink-subtle" : account.balanceMinor < 0 ? "text-danger" : "text-ink"}`}
+                      className={`w-32 text-end tabular-nums ${account.balanceMinor === 0 ? "text-ink-subtle" : account.balanceMinor < 0 ? "text-ink-danger" : "text-ink"}`}
                     >
                       <MoneyText minor={account.balanceMinor} />
                     </span>

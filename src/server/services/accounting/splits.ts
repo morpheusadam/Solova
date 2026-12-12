@@ -159,13 +159,27 @@ export async function partyBalances(tx: Tx) {
            AND e."is_posted"
          GROUP BY l."account_id"`)
     : [];
-  const paid = await tx.payout.groupBy({ by: ["partyId"], _sum: { amountMinor: true } });
+  const [paid, settledFrom, receivedFrom] = await Promise.all([
+    tx.payout.groupBy({ by: ["partyId"], _sum: { amountMinor: true } }),
+    tx.partnerSettlement.groupBy({ by: ["fromPartyId"], _sum: { amountMinor: true } }),
+    tx.partnerSettlement.groupBy({
+      by: ["toPartyId"],
+      where: { toPartyId: { not: null } },
+      _sum: { amountMinor: true },
+    }),
+  ]);
   const paidById = new Map(paid.map((p) => [p.partyId, asNumber(p._sum.amountMinor ?? 0)]));
+  const settledById = new Map(settledFrom.map((p) => [p.fromPartyId, asNumber(p._sum.amountMinor ?? 0)]));
+  const receivedById = new Map(receivedFrom.map((p) => [p.toPartyId!, asNumber(p._sum.amountMinor ?? 0)]));
   const byAccount = new Map(rows.map((r) => [r.accountId, r]));
   return parties.map((p) => {
     const r = byAccount.get(p.payableAccountId);
+    // Positive: the company owes the partner. Negative: the partner owes.
     const balance = r ? Number(r.credit) - Number(r.debit) : 0;
-    const paidOut = paidById.get(p.id) ?? 0;
+    // Paid to them: payouts plus what other partners paid them directly.
+    const paidOut = (paidById.get(p.id) ?? 0) + (receivedById.get(p.id) ?? 0);
+    // Debt they settled (repaid, paid on to another partner or forgiven).
+    const settled = settledById.get(p.id) ?? 0;
     return {
       id: p.id,
       name: p.name,
@@ -173,9 +187,11 @@ export async function partyBalances(tx: Tx) {
       user: p.user,
       accountCode: p.payableAccount.code,
       payableAccountId: p.payableAccountId,
-      earnedMinor: balance + paidOut,
+      earnedMinor: balance + paidOut - settled,
       paidOutMinor: paidOut,
+      settledMinor: settled,
       balanceMinor: balance,
+      owesMinor: balance < 0 ? -balance : 0,
     };
   });
 }

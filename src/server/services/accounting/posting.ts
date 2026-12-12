@@ -301,6 +301,47 @@ export async function postPayout(
   });
 }
 
+/**
+ * A partner who owes (paid more than their shares) settles it:
+ * - REPAID: DR Bank/Cash · CR their payable
+ * - TRANSFERRED: DR the other partner's payable · CR theirs (the company owes
+ *   the other partner less, because they were paid directly)
+ * - WRITTEN_OFF: DR Partner Revenue Shares (5500) · CR their payable
+ */
+export async function postSettlement(
+  tx: Tx,
+  s: {
+    id: string;
+    kind: "REPAID" | "TRANSFERRED" | "WRITTEN_OFF";
+    fromPayableAccountId: string;
+    toPayableAccountId?: string | null;
+    amountMinor: number;
+    settledAt: Date;
+    method: PaymentMethod;
+    memo: string;
+  },
+) {
+  let debitAccountId: string;
+  if (s.kind === "REPAID") {
+    debitAccountId = await accountIdByCode(tx, s.method === "CASH" ? ACCOUNT_CODES.cash : ACCOUNT_CODES.bank);
+  } else if (s.kind === "TRANSFERRED") {
+    if (!s.toPayableAccountId) throw new Error("A transfer needs the partner who was paid.");
+    debitAccountId = s.toPayableAccountId;
+  } else {
+    debitAccountId = await accountIdByCode(tx, ACCOUNT_CODES.partnerShares);
+  }
+  return postJournalEntry(tx, {
+    entryDate: s.settledAt,
+    memo: s.memo,
+    referenceType: "SETTLEMENT",
+    referenceId: s.id,
+    lines: [
+      { accountId: debitAccountId, debitMinor: s.amountMinor },
+      { accountId: s.fromPayableAccountId, creditMinor: s.amountMinor },
+    ],
+  });
+}
+
 /** Reverses every live entry posted for a record (e.g. before re-posting it). */
 export async function reverseEntriesFor(
   tx: Tx,

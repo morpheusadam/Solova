@@ -33,3 +33,26 @@ export const payoutInput = z.object({
   /** Withholding tax taken out of the amount (null/0 = no tax). */
   taxRatePct: z.number().min(0).max(100).optional().nullable(),
 });
+
+export const settlementKinds = ["REPAID", "TRANSFERRED", "WRITTEN_OFF"] as const;
+
+/** Settle what a partner owes after being paid more than their shares. */
+export const settlementInput = z
+  .object({
+    kind: z.enum(settlementKinds),
+    fromPartyId: uuid,
+    toPartyId: uuid.optional().nullable(),
+    amountMinor: moneyMinor.refine((v) => v > 0, "Amount must be positive"),
+    settledAt: isoDate,
+    method: z.enum(paymentMethods).default("BANK"),
+    reference: z.string().max(200).optional().nullable(),
+    notes: z.string().max(2000).optional().nullable(),
+  })
+  .refine((v) => v.kind !== "TRANSFERRED" || Boolean(v.toPartyId), {
+    message: "Pick the partner who was paid",
+    path: ["toPartyId"],
+  })
+  .refine((v) => v.toPartyId !== v.fromPartyId, {
+    message: "Pick a different partner",
+    path: ["toPartyId"],
+  });

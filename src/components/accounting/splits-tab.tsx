@@ -1,6 +1,6 @@
 "use client";
 
-import { Banknote, Pencil, Plus, Star, Trash2, Users, X } from "lucide-react";
+import { ArrowLeftRight, Banknote, Pencil, Plus, Star, Trash2, Users, X } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { ConfirmDialog } from "~/components/shared/confirm-dialog";
@@ -53,6 +53,7 @@ export function SplitsTab() {
   const { data: parties, isLoading } = api.split.parties.useQuery();
   const { data: templates } = api.split.templates.useQuery();
   const { data: payouts } = api.split.payouts.useQuery();
+  const { data: settlements } = api.split.settlements.useQuery();
   const [period, setPeriod] = useState<keyof typeof PERIODS>("month");
   const range = useMemo(() => periodRange(period), [period]);
   const { data: overview } = api.split.overview.useQuery(range);
@@ -60,9 +61,11 @@ export function SplitsTab() {
   const deleteTemplate = api.split.deleteTemplate.useMutation();
   const deleteParty = api.split.deleteParty.useMutation();
   const deletePayout = api.split.deletePayout.useMutation();
+  const deleteSettlement = api.split.deleteSettlement.useMutation();
 
   const [partyDialog, setPartyDialog] = useState<Party | "new" | null>(null);
   const [payoutFor, setPayoutFor] = useState<Party | null>(null);
+  const [settleFor, setSettleFor] = useState<Party | null>(null);
   const [templateDialog, setTemplateDialog] = useState<Template | "new" | null>(null);
   const [confirm, setConfirm] = useState<{ title: string; description: string; run: () => Promise<unknown> } | null>(null);
 
@@ -146,7 +149,7 @@ export function SplitsTab() {
                   <th className="px-3 py-2 text-end font-medium">Earned</th>
                   <th className="px-3 py-2 text-end font-medium">Paid out</th>
                   <th className="px-3 py-2 text-end font-medium">Owed now</th>
-                  <th className="w-40" />
+                  <th className="w-52" />
                 </tr>
               </thead>
               <tbody>
@@ -165,14 +168,41 @@ export function SplitsTab() {
                     </td>
                     <td className="px-3 py-2 text-end tabular-nums text-ink-secondary">
                       <MoneyText minor={p.paidOutMinor} />
+                      {p.settledMinor ? (
+                        <span className="block text-xs text-ink-subtle">
+                          <MoneyText minor={p.settledMinor} /> settled back
+                        </span>
+                      ) : null}
                     </td>
-                    <td className="px-3 py-2 text-end font-semibold tabular-nums text-ink">
-                      <MoneyText minor={p.balanceMinor} />
+                    <td className="px-3 py-2 text-end font-semibold tabular-nums">
+                      {p.owesMinor > 0 ? (
+                        <span className="text-ink-danger">
+                          <Badge variant="danger" className="me-2 align-middle">
+                            owes
+                          </Badge>
+                          <MoneyText minor={p.owesMinor} />
+                        </span>
+                      ) : (
+                        <span className="text-ink">
+                          <MoneyText minor={p.balanceMinor} />
+                        </span>
+                      )}
                     </td>
-                    <td className="px-2 py-2 text-end">
-                      <Button size="sm" variant="secondary" onClick={() => setPayoutFor(p)}>
+                    <td className="whitespace-nowrap px-2 py-2 text-end">
+                      <Button size="sm" variant="secondary" disabled={p.balanceMinor <= 0} onClick={() => setPayoutFor(p)}>
                         <Banknote aria-hidden />
                         Pay out
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        className="ms-1.5"
+                        disabled={p.owesMinor <= 0}
+                        title={p.owesMinor > 0 ? undefined : "Only when a partner was paid more than their shares"}
+                        onClick={() => setSettleFor(p)}
+                      >
+                        <ArrowLeftRight aria-hidden />
+                        Settle
                       </Button>
                       <Button variant="ghost" size="iconSm" aria-label={`Edit ${p.name}`} onClick={() => setPartyDialog(p)}>
                         <Pencil aria-hidden />
@@ -196,6 +226,14 @@ export function SplitsTab() {
                 ))}
               </tbody>
             </table>
+            {parties.some((p) => p.owesMinor > 0) ? (
+              <p className="mt-2 text-sm text-ink-subtle">
+                A partner <strong className="text-ink-danger">owes</strong> when they were paid more than their shares — usually
+                because a payment was re-split after a payout. Use <strong>Settle</strong> to record that they paid it back,
+                paid another partner directly, or that the company absorbs it. Otherwise their next shares pay it off by
+                themselves.
+              </p>
+            ) : null}
           </div>
         )}
       </section>
@@ -307,10 +345,57 @@ export function SplitsTab() {
         </section>
       ) : null}
 
+      {/* ── settlements ── */}
+      {settlements?.length ? (
+        <section className="glass-card space-y-3 p-4" aria-labelledby="splitSettlements">
+          <h2 id="splitSettlements" className="text-lg font-semibold text-ink">
+            Settled debts
+          </h2>
+          <ul className="divide-y divide-line-glass-subtle rounded-md border border-line-glass-subtle">
+            {settlements.map((x) => (
+              <li key={x.id} className="flex flex-wrap items-center gap-3 px-3 py-2 text-md">
+                <span className="w-28 text-sm text-ink-secondary">
+                  {new Date(x.settledAt).toLocaleDateString(undefined, { timeZone: "UTC" })}
+                </span>
+                <span className="font-medium text-ink">{x.fromParty.name}</span>
+                <span className="text-sm text-ink-subtle">
+                  {x.kind === "REPAID"
+                    ? `repaid the company · ${x.method.toLowerCase()}`
+                    : x.kind === "TRANSFERRED"
+                      ? `paid ${x.toParty?.name ?? "a partner"} directly`
+                      : "written off by the company"}
+                  {x.reference ? ` · ${x.reference}` : ""}
+                </span>
+                <span className="ms-auto font-semibold tabular-nums text-ink">
+                  <MoneyText minor={x.amountMinor} />
+                </span>
+                <Button
+                  variant="ghost"
+                  size="iconSm"
+                  aria-label="Undo settlement"
+                  onClick={() =>
+                    setConfirm({
+                      title: "Undo this settlement?",
+                      description: "Its ledger entry is reversed and the partner owes the amount again.",
+                      run: () => deleteSettlement.mutateAsync(x.id),
+                    })
+                  }
+                >
+                  <X aria-hidden />
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
       {partyDialog ? (
         <PartyDialog party={partyDialog === "new" ? null : partyDialog} onClose={() => setPartyDialog(null)} onSaved={refresh} />
       ) : null}
       {payoutFor ? <PayoutDialog party={payoutFor} onClose={() => setPayoutFor(null)} onSaved={refresh} /> : null}
+      {settleFor ? (
+        <SettleDialog party={settleFor} parties={parties ?? []} onClose={() => setSettleFor(null)} onSaved={refresh} />
+      ) : null}
       {templateDialog ? (
         <TemplateDialog
           template={templateDialog === "new" ? null : templateDialog}
@@ -548,6 +633,216 @@ function PayoutDialog({ party, onClose, onSaved }: { party: Party; onClose: () =
           </Button>
           <Button loading={create.isPending} disabled={amountMinor <= 0 || (taxApplies && !rate)} onClick={submit}>
             Record payout
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+const SETTLE_KINDS = {
+  REPAID: {
+    label: "Paid it back to the company",
+    help: "The money comes into the company's bank or cash.",
+  },
+  TRANSFERRED: {
+    label: "Paid another partner directly",
+    help: "The company then owes that partner less by the same amount.",
+  },
+  WRITTEN_OFF: {
+    label: "Company absorbs it",
+    help: "Booked as a partner cost (5500): the debt is cleared and company profit is lower.",
+  },
+} as const;
+
+/**
+ * A partner who owes (paid more than their shares, e.g. after a re-split)
+ * settles it: repays the company, pays another partner, or it is written off.
+ */
+function SettleDialog({
+  party,
+  parties,
+  onClose,
+  onSaved,
+}: {
+  party: Party;
+  parties: Party[];
+  onClose: () => void;
+  onSaved: () => Promise<unknown>;
+}) {
+  const money = useMoney();
+  const factor = minorUnitFactor(money.currency);
+  const create = api.split.createSettlement.useMutation();
+  const others = parties.filter((p) => p.id !== party.id && p.balanceMinor > 0);
+  const [kind, setKind] = useState<keyof typeof SETTLE_KINDS>("REPAID");
+  const [toPartyId, setToPartyId] = useState(others[0]?.id ?? "");
+  const to = others.find((p) => p.id === toPartyId);
+  // At most what they owe; for a transfer, also at most what the company owes the other partner.
+  const maxMinor = kind === "TRANSFERRED" ? Math.min(party.owesMinor, to?.balanceMinor ?? 0) : party.owesMinor;
+  const [amount, setAmount] = useState(String(party.owesMinor / factor));
+  const [settledAt, setSettledAt] = useState(new Date().toISOString().slice(0, 10));
+  const [method, setMethod] = useState<(typeof paymentMethods)[number]>("BANK");
+  const [reference, setReference] = useState("");
+  const amountMinor = Math.round((parseFloat(amount) || 0) * factor);
+  const tooMuch = amountMinor > maxMinor;
+
+  function pickKind(next: keyof typeof SETTLE_KINDS) {
+    setKind(next);
+    const cap = next === "TRANSFERRED" ? Math.min(party.owesMinor, to?.balanceMinor ?? 0) : party.owesMinor;
+    setAmount(String(cap / factor));
+  }
+
+  function pickPartner(id: string) {
+    setToPartyId(id);
+    const other = others.find((p) => p.id === id);
+    setAmount(String(Math.min(party.owesMinor, other?.balanceMinor ?? 0) / factor));
+  }
+
+  async function submit() {
+    try {
+      await create.mutateAsync({
+        kind,
+        fromPartyId: party.id,
+        toPartyId: kind === "TRANSFERRED" ? toPartyId : null,
+        amountMinor,
+        settledAt: new Date(`${settledAt}T00:00:00Z`),
+        method,
+        reference: reference || null,
+      });
+      toast.success(`Recorded · ${party.name} now owes ${money.format(party.owesMinor - amountMinor)}`);
+      onClose();
+      await onSaved();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not record it");
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent
+        title={`Settle what ${party.name} owes`}
+        description={`${party.name} was paid ${money.format(party.owesMinor)} more than their shares — usually because a payment was re-split after a payout.`}
+      >
+        <div className="space-y-4">
+          <fieldset className="space-y-2">
+            <legend className="mb-1 text-sm font-medium text-ink">How was it settled?</legend>
+            {(Object.keys(SETTLE_KINDS) as (keyof typeof SETTLE_KINDS)[]).map((k) => {
+              const disabled = k === "TRANSFERRED" && !others.length;
+              return (
+                <label
+                  key={k}
+                  className={cn(
+                    "flex cursor-pointer items-start gap-3 rounded-md border p-3",
+                    kind === k ? "border-[var(--accent-primary)] bg-surface-raised" : "border-line-glass-subtle",
+                    disabled && "cursor-not-allowed opacity-50",
+                  )}
+                >
+                  <input
+                    type="radio"
+                    name="settleKind"
+                    className="mt-1"
+                    checked={kind === k}
+                    disabled={disabled}
+                    onChange={() => pickKind(k)}
+                  />
+                  <span>
+                    <span className="block text-md font-medium text-ink">{SETTLE_KINDS[k].label}</span>
+                    <span className="block text-sm text-ink-subtle">
+                      {disabled ? "No other partner is owed money right now." : SETTLE_KINDS[k].help}
+                    </span>
+                  </span>
+                </label>
+              );
+            })}
+          </fieldset>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            {kind === "TRANSFERRED" ? (
+              <div className="sm:col-span-2">
+                <Field id="stTo" label="Paid to" required>
+                  <Select value={toPartyId} onValueChange={pickPartner}>
+                    <SelectTrigger id="stTo">
+                      <SelectValue placeholder="Pick a partner" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {others.map((p) => (
+                        <SelectItem key={p.id} value={p.id}>
+                          {p.name} · owed {money.format(p.balanceMinor)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+              </div>
+            ) : null}
+            <Field
+              id="stAmount"
+              label={`Amount (${money.currency})`}
+              required
+              hint={`At most ${money.format(maxMinor)}`}
+              error={tooMuch ? `At most ${money.format(maxMinor)}` : undefined}
+            >
+              <Input id="stAmount" type="number" min={0} step="any" value={amount} onChange={(e) => setAmount(e.target.value)} />
+            </Field>
+            <Field id="stDate" label="Date" required>
+              <Input id="stDate" type="date" value={settledAt} onChange={(e) => setSettledAt(e.target.value)} />
+            </Field>
+            {kind === "REPAID" ? (
+              <Field id="stMethod" label="Received into">
+                <Select value={method} onValueChange={(v) => setMethod(v as typeof method)}>
+                  <SelectTrigger id="stMethod">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {paymentMethods.map((m) => (
+                      <SelectItem key={m} value={m}>
+                        {m.toLowerCase()}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+            ) : null}
+            <Field id="stRef" label="Reference">
+              <Input id="stRef" value={reference} onChange={(e) => setReference(e.target.value)} />
+            </Field>
+          </div>
+
+          {amountMinor > 0 && !tooMuch ? (
+            <dl className="grid grid-cols-[1fr_auto] gap-x-6 gap-y-1 rounded-md border border-line-glass-subtle p-3 text-md">
+              <dt className="text-ink-secondary">{party.name} owes afterwards</dt>
+              <dd className="text-end tabular-nums text-ink">{money.format(party.owesMinor - amountMinor)}</dd>
+              {kind === "TRANSFERRED" && to ? (
+                <>
+                  <dt className="text-ink-secondary">Company owes {to.name} afterwards</dt>
+                  <dd className="text-end tabular-nums text-ink">{money.format(to.balanceMinor - amountMinor)}</dd>
+                </>
+              ) : null}
+              {kind === "REPAID" ? (
+                <>
+                  <dt className="text-ink-secondary">Into the company&apos;s {method.toLowerCase()}</dt>
+                  <dd className="text-end tabular-nums text-ink">+{money.format(amountMinor)}</dd>
+                </>
+              ) : null}
+              {kind === "WRITTEN_OFF" ? (
+                <>
+                  <dt className="text-ink-secondary">Extra partner cost (lowers profit)</dt>
+                  <dd className="text-end tabular-nums text-ink">{money.format(amountMinor)}</dd>
+                </>
+              ) : null}
+            </dl>
+          ) : null}
+        </div>
+        <DialogFooter>
+          <Button variant="subtle" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            loading={create.isPending}
+            disabled={amountMinor <= 0 || tooMuch || (kind === "TRANSFERRED" && !toPartyId)}
+            onClick={submit}
+          >
+            Record
           </Button>
         </DialogFooter>
       </DialogContent>

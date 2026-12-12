@@ -1,18 +1,19 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
-import { asNumber } from "~/lib/money";
+import { asNumber, formatMinor } from "~/lib/money";
 import { payoutTax } from "~/lib/split";
 import { sharesInput } from "~/schemas/accounting";
 import { uuid } from "~/schemas/common";
 import {
   payoutInput,
+  settlementInput,
   splitPartyInput,
   splitPartyUpdateInput,
   splitTemplateInput,
 } from "~/schemas/split";
 import { adminProcedure, createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
-import { postPayout, reverseEntriesFor } from "~/server/services/accounting/posting";
+import { postPayout, postSettlement, reverseEntriesFor } from "~/server/services/accounting/posting";
 import {
   applyPaymentSplit,
   createParty,
@@ -57,12 +58,28 @@ export const splitRouter = createTRPCRouter({
       ctx.db.payout.findMany({ where: { partyId: party.id }, orderBy: { paidAt: "desc" } }),
       ctx.db.settings.findUnique({ where: { id: 1 }, select: { baseCurrency: true } }),
     ]);
+    const settlements = await ctx.db.partnerSettlement.findMany({
+      where: { OR: [{ fromPartyId: party.id }, { toPartyId: party.id }] },
+      orderBy: [{ settledAt: "desc" }, { createdAt: "desc" }],
+      include: { fromParty: { select: { name: true } }, toParty: { select: { name: true } } },
+    });
     return {
       name: party.name,
       currencyCode: settings?.baseCurrency ?? "USD",
       earnedMinor: balance?.earnedMinor ?? 0,
       paidOutMinor: balance?.paidOutMinor ?? 0,
       balanceMinor: balance?.balanceMinor ?? 0,
+      owesMinor: balance?.owesMinor ?? 0,
+      settledMinor: balance?.settledMinor ?? 0,
+      settlements: settlements.map((x) => ({
+        id: x.id,
+        kind: x.kind,
+        settledAt: x.settledAt,
+        amountMinor: asNumber(x.amountMinor),
+        // Did this partner settle a debt, or receive money from another partner?
+        direction: x.fromPartyId === party.id ? ("out" as const) : ("in" as const),
+        otherParty: x.fromPartyId === party.id ? (x.toParty?.name ?? null) : x.fromParty.name,
+      })),
       shares: shares.map((s) => ({
         id: s.id,
         paidAt: s.payment.paidAt,
@@ -123,10 +140,13 @@ export const splitRouter = createTRPCRouter({
     ctx.db.$transaction(async (tx) => {
       const party = await tx.splitParty.findUnique({
         where: { id: input },
-        include: { _count: { select: { paymentShares: true, payouts: true } } },
+        include: {
+          _count: { select: { paymentShares: true, payouts: true, settlementsFrom: true, settlementsTo: true } },
+        },
       });
       if (!party) throw new TRPCError({ code: "NOT_FOUND" });
-      if (party._count.paymentShares || party._count.payouts) {
+      const c = party._count;
+      if (c.paymentShares || c.payouts || c.settlementsFrom || c.settlementsTo) {
         throw new TRPCError({
           code: "CONFLICT",
           message: "This partner has history in the books — deactivate them instead.",
@@ -299,6 +319,94 @@ export const splitRouter = createTRPCRouter({
       await reverseEntriesFor(tx, "PAYOUT", payout.id, "Payout removed");
       await tx.payout.delete({ where: { id: input } });
       return { id: payout.id };
+    }),
+  ),
+
+  /** Settlements of partners' debts, newest first. */
+  settlements: adminProcedure.query(async ({ ctx }) => {
+    const rows = await ctx.db.partnerSettlement.findMany({
+      orderBy: [{ settledAt: "desc" }, { createdAt: "desc" }],
+      take: 200,
+      include: {
+        fromParty: { select: { id: true, name: true } },
+        toParty: { select: { id: true, name: true } },
+      },
+    });
+    return rows.map((x) => ({ ...x, amountMinor: asNumber(x.amountMinor) }));
+  }),
+
+  /**
+   * A partner was paid more than their shares (typically a payment was
+   * re-split after a payout) and now owes. Settle it: they repay the company,
+   * pay another partner the company owes, or the company writes it off.
+   */
+  createSettlement: adminProcedure.input(settlementInput).mutation(({ ctx, input }) =>
+    ctx.db.$transaction(async (tx) => {
+      const balances = await partyBalances(tx);
+      const from = balances.find((b) => b.id === input.fromPartyId);
+      if (!from) throw new TRPCError({ code: "NOT_FOUND" });
+      const settings = await tx.settings.findUnique({ where: { id: 1 }, select: { baseCurrency: true } });
+      const money = (minor: number) => formatMinor(minor, settings?.baseCurrency ?? "USD");
+      if (from.owesMinor <= 0) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: `${from.name} doesn't owe anything.` });
+      }
+      if (input.amountMinor > from.owesMinor) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `${from.name} owes ${money(from.owesMinor)} — settle at most that.`,
+        });
+      }
+      let to: (typeof balances)[number] | undefined;
+      if (input.kind === "TRANSFERRED") {
+        to = balances.find((b) => b.id === input.toPartyId);
+        if (!to) throw new TRPCError({ code: "NOT_FOUND", message: "Partner not found." });
+        if (input.amountMinor > Math.max(0, to.balanceMinor)) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `The company owes ${to.name} ${money(Math.max(0, to.balanceMinor))} — transfer at most that.`,
+          });
+        }
+      }
+      const row = await tx.partnerSettlement.create({
+        data: {
+          kind: input.kind,
+          fromPartyId: input.fromPartyId,
+          toPartyId: input.kind === "TRANSFERRED" ? input.toPartyId! : null,
+          amountMinor: input.amountMinor,
+          settledAt: input.settledAt,
+          method: input.method,
+          reference: input.reference ?? null,
+          notes: input.notes ?? null,
+        },
+      });
+      const memo =
+        input.kind === "REPAID"
+          ? `${from.name} repaid the company`
+          : input.kind === "TRANSFERRED"
+            ? `${from.name} paid ${to!.name} directly`
+            : `Written off: overpaid to ${from.name}`;
+      await postSettlement(tx, {
+        id: row.id,
+        kind: input.kind,
+        fromPayableAccountId: from.payableAccountId,
+        toPayableAccountId: to?.payableAccountId ?? null,
+        amountMinor: input.amountMinor,
+        settledAt: input.settledAt,
+        method: input.method,
+        memo,
+      });
+      return { id: row.id };
+    }),
+  ),
+
+  /** Undo a settlement recorded by mistake: its entry is reversed. */
+  deleteSettlement: adminProcedure.input(uuid).mutation(({ ctx, input }) =>
+    ctx.db.$transaction(async (tx) => {
+      const row = await tx.partnerSettlement.findUnique({ where: { id: input } });
+      if (!row) throw new TRPCError({ code: "NOT_FOUND" });
+      await reverseEntriesFor(tx, "SETTLEMENT", row.id, "Settlement removed");
+      await tx.partnerSettlement.delete({ where: { id: input } });
+      return { id: row.id };
     }),
   ),
 

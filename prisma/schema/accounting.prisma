@@ -58,6 +58,8 @@ enum JournalReferenceType {
   REVENUE_SHARE
   /// Money paid out to a split partner.
   PAYOUT
+  /// A partner's debt settled: repaid, paid to another partner or forgiven.
+  SETTLEMENT
 
   @@map("journal_reference_type")
 }
@@ -279,6 +281,9 @@ model SplitParty {
   shares        SplitShare[]
   paymentShares PaymentShare[]
   payouts       Payout[]
+  /// Debts this partner settled, and what other partners paid to them.
+  settlementsFrom PartnerSettlement[] @relation("SettlementsFrom")
+  settlementsTo   PartnerSettlement[] @relation("SettlementsTo")
 
   @@map("split_parties")
 }
@@ -348,6 +353,41 @@ model Payout {
 
   @@index([partyId])
   @@map("payouts")
+}
+
+enum PartnerSettlementKind {
+  /// The partner pays the money back to the company.
+  REPAID
+  /// The partner pays another partner directly, and the company owes that
+  /// partner less.
+  TRANSFERRED
+  /// The company absorbs it as a cost.
+  WRITTEN_OFF
+
+  @@map("partner_settlement_kind")
+}
+
+/// Settles what a partner owes: they were paid more than their shares,
+/// e.g. after a payment was re-split once payouts were made.
+model PartnerSettlement {
+  id          String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  kind        PartnerSettlementKind
+  fromPartyId String                @map("from_party_id") @db.Uuid
+  fromParty   SplitParty            @relation("SettlementsFrom", fields: [fromPartyId], references: [id], onDelete: Restrict)
+  /// For TRANSFERRED: the partner who received the money.
+  toPartyId   String?               @map("to_party_id") @db.Uuid
+  toParty     SplitParty?           @relation("SettlementsTo", fields: [toPartyId], references: [id], onDelete: Restrict)
+  amountMinor BigInt                @map("amount_minor")
+  settledAt   DateTime              @map("settled_at") @db.Date
+  /// For REPAID: where the money came in.
+  method      PaymentMethod         @default(BANK)
+  reference   String?
+  notes       String?
+  createdAt   DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([fromPartyId])
+  @@index([toPartyId])
+  @@map("partner_settlements")
 }
 
 model Expense {

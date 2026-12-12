@@ -83,7 +83,17 @@ function Earnings({ data, fmt }: { data: Mine; fmt: (m: number) => string }) {
         aria-label="Summary"
         className="mb-4 grid grid-cols-2 gap-px overflow-hidden rounded-lg bg-line lg:grid-cols-4"
       >
-        <Tile label="Owed to you now" value={fmt(data.balanceMinor)} strong />
+        {data.owesMinor > 0 ? (
+          <Tile
+            label="You owe"
+            value={fmt(data.owesMinor)}
+            hint="You were paid more than your shares (a payment was re-split). Your next shares pay it off."
+            strong
+            danger
+          />
+        ) : (
+          <Tile label="Owed to you now" value={fmt(data.balanceMinor)} strong />
+        )}
         <Tile label={`Earned in ${monthLabel(thisMonth, "long")}`} value={fmt(monthTotal)} />
         <Tile label={`Earned in ${thisYear}`} value={fmt(yearTotal)} />
         <Tile
@@ -158,17 +168,57 @@ function Earnings({ data, fmt }: { data: Mine; fmt: (m: number) => string }) {
           ) : (
             <p className="text-sm text-ink-subtle">Nothing paid out yet.</p>
           )}
+          {data.settlements.length ? (
+            <>
+              <h3 className="mb-1 mt-4 text-md font-semibold text-ink">Settlements</h3>
+              <ul className="divide-y divide-line-glass-subtle">
+                {data.settlements.map((x) => (
+                  <li key={x.id} className="flex items-baseline gap-3 py-2 text-md">
+                    <span className="text-ink-secondary">{fmtDate(x.settledAt)}</span>
+                    <span className="text-sm text-ink-subtle">
+                      {x.direction === "in"
+                        ? `paid to you by ${x.otherParty}`
+                        : x.kind === "REPAID"
+                          ? "you repaid the company"
+                          : x.kind === "TRANSFERRED"
+                            ? `you paid ${x.otherParty ?? "a partner"}`
+                            : "written off by the company"}
+                    </span>
+                    <span className="ms-auto font-semibold tabular-nums text-ink">{fmt(x.amountMinor)}</span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
         </section>
       </div>
     </>
   );
 }
 
-function Tile({ label, value, hint, strong }: { label: string; value: string; hint?: string; strong?: boolean }) {
+function Tile({
+  label,
+  value,
+  hint,
+  strong,
+  danger,
+}: {
+  label: string;
+  value: string;
+  hint?: string;
+  strong?: boolean;
+  danger?: boolean;
+}) {
   return (
     <div className="bg-surface-raised p-4">
       <div className="text-sm text-ink-subtle">{label}</div>
-      <div className={cn("mt-1 tabular-nums text-ink", strong ? "text-2xl font-semibold" : "text-xl font-medium")}>
+      <div
+        className={cn(
+          "mt-1 tabular-nums",
+          danger ? "text-ink-danger" : "text-ink",
+          strong ? "text-2xl font-semibold" : "text-xl font-medium",
+        )}
+      >
         {value}
       </div>
       {hint ? <div className="mt-0.5 text-xs text-ink-subtle">{hint}</div> : null}
